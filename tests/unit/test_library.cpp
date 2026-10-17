@@ -313,6 +313,26 @@ TEST(LibrarySteam, NoSteamIsReported) {
   EXPECT_EQ(result.skipped.size(), 1u);
 }
 
+TEST(LibrarySources, ListsInstalledLaunchersSteamFirstWithGameCount) {
+  temp_dir_t tmp;
+  auto sources = installed_sources(tmp.path);
+  ASSERT_EQ(sources.size(), 3u);
+  EXPECT_EQ(sources[0]["id"], "steam");
+  EXPECT_FALSE(sources[0]["installed"].get<bool>());
+  EXPECT_FALSE(sources[0].contains("games"));
+  EXPECT_FALSE(sources[2]["installed"].get<bool>()) << "no Heroic folder";
+
+  const auto root = tmp.path / ".local/share/Steam";
+  write(root / "steamapps/appmanifest_271590.acf", R"("AppState" { "appid" "271590" "name" "Grand Theft Auto V" "StateFlags" "4" "installdir" "GTAV" })");
+  write(root / "steamapps/appmanifest_1493710.acf", R"("AppState" { "appid" "1493710" "name" "Proton Experimental" "StateFlags" "4" "installdir" "Proton" })");
+  fs::create_directories(tmp.path / ".config/heroic");
+  sources = installed_sources(tmp.path);
+  EXPECT_TRUE(sources[0]["installed"].get<bool>());
+  EXPECT_EQ(sources[0]["games"], 1) << "tools like Proton don't count";
+  EXPECT_EQ(sources[2]["id"], "heroic");
+  EXPECT_TRUE(sources[2]["installed"].get<bool>());
+}
+
 // ---- Lutris and Heroic -------------------------------------------------------
 
 TEST(LibraryLutris, ParsesCliOutputWithArtAndSkipsInstallers) {

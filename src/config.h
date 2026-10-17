@@ -489,6 +489,17 @@ namespace config {
   std::unordered_map<std::string, std::string> parse_config(const std::string_view &file_content);
 
   /**
+   * @brief Apply saved settings that the running host reads when it uses them, without a restart.
+   *
+   * Only on/off and number settings that are read at use (stream start, input, a request) are
+   * applied. Every other key is left alone and returned.
+   *
+   * @param vars Settings as config-file text; a key set back to its default carries the default value.
+   * @return Keys that only take effect after a restart, sorted.
+   */
+  std::vector<std::string> apply_live(std::unordered_map<std::string, std::string> vars);
+
+  /**
    * @brief Persist a configuration option when the active file does not already define it.
    *
    * Existing text and comments are retained because the new setting is appended rather

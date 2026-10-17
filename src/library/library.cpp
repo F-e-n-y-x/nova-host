@@ -754,6 +754,19 @@ namespace library {
     return resolve_windows_launcher(std::string {});
   }
 
+  nlohmann::json installed_sources(const fs::path &home) {
+    const bool has_steam = !steam::find_roots(home).empty();
+    nlohmann::json steam_entry {{"id", "steam"}, {"installed", has_steam}};
+    if (has_steam) {
+      steam_entry["games"] = steam::scan(home).games.size();
+    }
+    return nlohmann::json::array({
+      steam_entry,
+      {{"id", "lutris"}, {"installed", lutris::installed(home)}},
+      {{"id", "heroic"}, {"installed", heroic::installed(home)}},
+    });
+  }
+
   settings_t current_settings() {
     settings_t s;
     if (const char *home = std::getenv("HOME")) {

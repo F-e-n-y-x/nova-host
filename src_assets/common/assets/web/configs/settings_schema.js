@@ -7,7 +7,7 @@
  * descriptions come from en.json `config.<key>` / `config.<key>_desc`.
  *
  * Option fields:
- * - type: 'bool' | 'choice' | 'number' | 'text' | 'path' | 'secret' | custom component name
+ * - type: 'bool' | 'choice' | 'number' | 'text' | 'secret' | custom component name
  * - picker: 'displays' | 'sinks' — offer the host's list (GET /api/displays, /api/audio/sinks)
  *   as choices; falls back to the text field when the host doesn't provide it
  * - secret: the host returns "********" for a stored value and keeps it when saved back
@@ -358,14 +358,6 @@ export const OPTIONS = {
   ping_timeout: { type: 'number', unit: 'ms', min: 0, integer: true },
   packetsize: { type: 'number', unit: 'bytes', min: 0, max: 65535, integer: true },
 
-  // Files
-  file_apps: { type: 'path', placeholder: 'apps.json' },
-  credentials_file: { type: 'path', placeholder: 'sunshine_state.json' },
-  log_path: { type: 'path', placeholder: 'sunshine.log' },
-  pkey: { type: 'path', placeholder: '/dir/pkey.pem' },
-  cert: { type: 'path', placeholder: '/dir/cert.pem' },
-  file_state: { type: 'path', placeholder: 'sunshine_state.json' },
-
   // Advanced
   fec_percentage: { type: 'number', unit: '%', min: 1, max: 255, integer: true },
   qp: { type: 'number', min: 0, max: 51, integer: true },
@@ -456,11 +448,33 @@ export const OPTIONS = {
 
 /**
  * Page sections in display order. `options` are config keys; `encoders` lists the
- * encoder groups shown inside the Encoder section.
+ * encoder groups shown inside the Encoder section. Everyday (BASIC) options come first in
+ * each section; sections without one only show with advanced settings on.
+ * Paths (apps file, key, certificate, state, log) stay in the config file only.
  */
 export const SECTIONS = [
-  { id: 'general', options: ['sunshine_name', 'locale', 'min_log_level', 'system_tray', 'global_prep_cmd'] },
-  { id: 'updates', options: ['update_check', 'notify_pre_releases', 'update_github_token'] },
+  {
+    id: 'general',
+    options: ['sunshine_name', 'update_check', 'locale', 'min_log_level', 'system_tray', 'notify_pre_releases',
+      'update_github_token', 'global_prep_cmd'],
+  },
+  {
+    id: 'display',
+    options: ['display_follow', 'max_bitrate', 'abr_enabled', 'app_idle_quit_hours', 'stream_audio', 'audio_sink',
+      'abr_min_bitrate', 'minimum_fps_target', 'max_fps_target', 'capture', 'capture_pacing', 'display_follow_cmd', 'virtual_display',
+      'virtual_display_wm', 'virtual_display_session', 'virtual_display_linger', 'virtual_display_fps_cap', 'adapter_name',
+      'output_name', 'virtual_sink', 'install_steam_audio_drivers', 'mic_enabled',
+      'dd_configuration_option', 'dd_resolution_option', 'dd_manual_resolution', 'dd_refresh_rate_option', 'dd_manual_refresh_rate',
+      'dd_hdr_option', 'dd_wa_hdr_toggle_delay', 'dd_config_revert_delay', 'dd_config_revert_on_disconnect', 'dd_mode_remapping'],
+  },
+  {
+    id: 'input',
+    options: ['controller', 'keyboard', 'mouse', 'clipboard_sync', 'gamepad_driver', 'gamepad', 'gamepad_motion_profile',
+      'motion_as_ds4', 'touchpad_as_ds4', 'ds4_back_as_touchpad_click', 'virtualhid_randomize_mac', 'back_button_timeout',
+      'key_repeat_delay', 'key_repeat_frequency', 'always_send_scancodes', 'key_rightalt_to_key_win', 'keybindings',
+      'high_resolution_scrolling', 'native_pen_touch', 'local_cursor', 'remote_text_context'],
+  },
+  { id: 'power', options: ['power_mode', 'pcsleep_enabled', 'power_mode_gpu', 'power_mode_cpu', 'power_mode_inhibit', 'host_commands'] },
   {
     id: 'library',
     options: ['metadata_steam', 'metadata_language', 'metadata_auto_fetch', 'metadata_ttl_days', 'art_source_priority',
@@ -468,33 +482,25 @@ export const SECTIONS = [
       'art_humor', 'steamgriddb_api_key', 'igdb_client_id', 'igdb_client_secret', 'steam_web_api_key', 'rawg_api_key'],
     panel: 'LibraryMetadataPanel',
   },
-  { id: 'compat', options: ['windows_launcher', 'proton_auto_update', 'windows_exe_launcher'] },
-  {
-    id: 'display',
-    options: ['capture', 'capture_pacing', 'display_follow', 'display_follow_cmd', 'virtual_display', 'virtual_display_wm',
-      'virtual_display_session', 'virtual_display_linger', 'app_idle_quit_hours', 'virtual_display_fps_cap', 'adapter_name', 'output_name', 'max_bitrate', 'abr_enabled', 'abr_min_bitrate', 'minimum_fps_target', 'max_fps_target',
-      'dd_configuration_option', 'dd_resolution_option', 'dd_manual_resolution', 'dd_refresh_rate_option', 'dd_manual_refresh_rate',
-      'dd_hdr_option', 'dd_wa_hdr_toggle_delay', 'dd_config_revert_delay', 'dd_config_revert_on_disconnect', 'dd_mode_remapping'],
-  },
-  { id: 'encoder', options: ['encoder', 'hevc_mode', 'av1_mode'], encoders: true },
-  { id: 'power', options: ['power_mode', 'power_mode_gpu', 'power_mode_cpu', 'power_mode_inhibit'] },
-  { id: 'audio', options: ['stream_audio', 'audio_sink', 'virtual_sink', 'install_steam_audio_drivers', 'mic_enabled'] },
-  { id: 'host', options: ['pcsleep_enabled', 'host_commands'] },
-  {
-    id: 'input',
-    options: ['controller', 'gamepad_driver', 'gamepad', 'gamepad_motion_profile', 'motion_as_ds4', 'touchpad_as_ds4', 'ds4_back_as_touchpad_click',
-      'virtualhid_randomize_mac', 'back_button_timeout', 'keyboard', 'key_repeat_delay', 'key_repeat_frequency',
-      'always_send_scancodes', 'key_rightalt_to_key_win', 'keybindings', 'mouse', 'high_resolution_scrolling',
-      'native_pen_touch', 'local_cursor', 'remote_text_context', 'clipboard_sync'],
-  },
   {
     id: 'network',
-    options: ['upnp', 'address_family', 'bind_address', 'port', 'origin_web_ui_allowed', 'csrf_allowed_origins', 'external_ip',
-      'lan_encryption_mode', 'wan_encryption_mode', 'ping_timeout', 'packetsize', 'network_probe_enabled', 'web_client'],
+    options: ['origin_web_ui_allowed', 'web_client', 'network_probe_enabled', 'upnp', 'address_family', 'bind_address', 'port',
+      'csrf_allowed_origins', 'external_ip', 'lan_encryption_mode', 'wan_encryption_mode', 'ping_timeout', 'packetsize'],
   },
-  { id: 'files', options: ['file_apps', 'credentials_file', 'log_path', 'pkey', 'cert', 'file_state'] },
+  { id: 'encoder', options: ['encoder', 'hevc_mode', 'av1_mode'], encoders: true },
+  { id: 'compat', options: ['windows_launcher', 'proton_auto_update', 'windows_exe_launcher'] },
   { id: 'advanced', options: ['fec_percentage', 'qp', 'min_threads'] },
 ]
+
+/** The everyday settings shown without "Show advanced settings". */
+export const BASIC = new Set([
+  'sunshine_name', 'update_check', 'display_follow', 'max_bitrate', 'abr_enabled', 'app_idle_quit_hours', 'stream_audio',
+  'audio_sink', 'controller', 'keyboard', 'mouse', 'clipboard_sync', 'power_mode', 'pcsleep_enabled', 'steamgriddb_api_key',
+  'origin_web_ui_allowed',
+])
+
+/** Old section links (`/settings#audio`) and where they land now. */
+export const SECTION_ALIASES = { updates: 'update_check', audio: 'stream_audio', host: 'pcsleep_enabled', files: 'general' }
 
 /**
  * Encoder groups, matching the encoder tabs of config_tabs.json. `encoders` are the

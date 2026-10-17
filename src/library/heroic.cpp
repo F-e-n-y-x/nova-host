@@ -134,6 +134,16 @@ namespace library::heroic {
     return result;
   }
 
+  namespace {
+    constexpr auto native_config = ".config/heroic";
+    constexpr auto flatpak_config = ".var/app/com.heroicgameslauncher.hgl/config/heroic";
+  }  // namespace
+
+  bool installed(const fs::path &home) {
+    std::error_code ec;
+    return fs::is_directory(home / native_config, ec) || fs::is_directory(home / flatpak_config, ec);
+  }
+
   scan_result_t scan(const fs::path &home) {
     std::error_code ec;
     struct install_t {
@@ -141,7 +151,7 @@ namespace library::heroic {
       std::string launcher;  ///< Command that starts Heroic.
     };
     std::vector<install_t> installs;
-    if (fs::is_directory(home / ".config/heroic", ec)) {
+    if (fs::is_directory(home / native_config, ec)) {
       std::string launcher = "heroic";
       for (const auto *candidate : {"/usr/bin/heroic", "/opt/Heroic/heroic", "/usr/local/bin/heroic"}) {
         if (fs::exists(candidate, ec)) {
@@ -149,10 +159,10 @@ namespace library::heroic {
           break;
         }
       }
-      installs.push_back({home / ".config/heroic", launcher});
+      installs.push_back({home / native_config, launcher});
     }
-    if (fs::is_directory(home / ".var/app/com.heroicgameslauncher.hgl/config/heroic", ec)) {
-      installs.push_back({home / ".var/app/com.heroicgameslauncher.hgl/config/heroic", "flatpak run com.heroicgameslauncher.hgl"});
+    if (fs::is_directory(home / flatpak_config, ec)) {
+      installs.push_back({home / flatpak_config, "flatpak run com.heroicgameslauncher.hgl"});
     }
 
     scan_result_t result;

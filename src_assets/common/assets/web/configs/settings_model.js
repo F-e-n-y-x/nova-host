@@ -27,6 +27,9 @@ export const DEFAULTS = Object.freeze(Object.fromEntries(
   configTabs.flatMap((tab) => Object.entries(tab.options)),
 ))
 
+/** Log level names the host accepts in the config file, by number (config.cpp). */
+const LOG_LEVELS = ['verbose', 'debug', 'info', 'warning', 'error', 'fatal', 'none']
+
 /** What the host returns instead of a stored secret (e.g. steamgriddb_api_key); saving it back keeps the secret. */
 export const SECRET_MASK = '********'
 
@@ -100,7 +103,8 @@ export function isModified(key, value) {
 
 /**
  * Turn the /api/config response into the page's working copy: response-only keys
- * removed, JSON options parsed, and every missing option filled with its default.
+ * removed, JSON options parsed, a named log level ("info") turned into its number, and every
+ * missing option filled with its default.
  *
  * @param {object} response Parsed /api/config body.
  * @returns {{config: object, platform: string}} Working configuration and platform.
@@ -118,6 +122,8 @@ export function prepareConfig(response) {
       }
     }
   }
+  const level = LOG_LEVELS.indexOf(String(config.min_log_level ?? '').trim().toLowerCase())
+  if (level >= 0) config.min_log_level = String(level)
   for (const [key, value] of Object.entries(DEFAULTS)) {
     if (config[key] === undefined) config[key] = clone(value)
   }
@@ -141,6 +147,22 @@ export function buildSavePayload(config) {
     payload[key] = clone(value)
   }
   return payload
+}
+
+/**
+ * The body for POST /api/config/apply: each changed setting as config-file text. A setting
+ * left empty is saved as "not set", which means its default, so the default is sent.
+ *
+ * @param {string[]} keys Changed settings.
+ * @param {object} config Working configuration.
+ * @returns {Object<string, string>} Settings to apply.
+ */
+export function applyPayload(keys, config) {
+  return Object.fromEntries(keys.map((key) => {
+    let value = config[key]
+    if (value === '' || value === null || value === undefined) value = DEFAULTS[key] ?? ''
+    return [key, value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value)]
+  }))
 }
 
 /**

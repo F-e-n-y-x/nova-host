@@ -35,4 +35,12 @@ namespace library::lutris {
    */
   scan_result_t scan(const std::filesystem::path &home);
 
+  /**
+   * @brief Whether Lutris is installed (natively or as a Flatpak), without running it.
+   *
+   * @param home Home directory of the user running Nova.
+   * @return True when scan() would find Lutris.
+   */
+  bool installed(const std::filesystem::path &home);
+
 }  // namespace library::lutris

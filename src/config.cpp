@@ -9,6 +9,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <set>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -2066,6 +2067,63 @@ namespace config {
         std::cout << "Warning: Unrecognized configurable option ["sv << var << ']' << std::endl;
       }
     }
+  }
+
+  std::vector<std::string> apply_live(std::unordered_map<std::string, std::string> vars) {
+    // ponytail: plain writes, no lock; only bools and numbers, so a reader sees the old or the new value.
+    // Strings (names, paths, keys, devices) stay restart-only: replacing one under a reader isn't safe.
+    static const std::set<std::string, std::less<>> live {
+      "stream_audio", "mic_enabled", "max_bitrate", "abr_enabled", "abr_min_bitrate", "minimum_fps_target", "max_fps_target",
+      "virtual_display_linger", "app_idle_quit_hours", "power_mode", "power_mode_gpu", "power_mode_cpu", "power_mode_inhibit",
+      "pcsleep_enabled", "controller", "keyboard", "mouse", "clipboard_sync", "local_cursor", "remote_text_context",
+      "high_resolution_scrolling", "native_pen_touch", "network_probe_enabled", "update_check", "notify_pre_releases",
+      "metadata_steam", "metadata_auto_fetch", "metadata_ttl_days", "art_prefer_official", "art_allow_animated", "art_nsfw",
+      "art_humor", "web_client",
+    };
+    std::vector<std::string> restart;
+    std::erase_if(vars, [&](const auto &kv) {
+      if (live.contains(kv.first)) {
+        return false;
+      }
+      restart.push_back(kv.first);
+      return true;
+    });
+    std::ranges::sort(restart);
+
+    bool_f(vars, "stream_audio", audio.stream);
+    bool_f(vars, "mic_enabled", audio.mic_enabled);
+    int_f(vars, "max_bitrate", video.max_bitrate);
+    bool_f(vars, "abr_enabled", video.abr_enabled);
+    int_between_f(vars, "abr_min_bitrate", video.abr_min_bitrate, {0, 800000});
+    double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
+    double_between_f(vars, "max_fps_target", video.max_fps_target, {0.0, 1000.0});
+    int_between_f(vars, "virtual_display_linger", video.virtual_display_linger, {0, 3600});
+    int_between_f(vars, "app_idle_quit_hours", nova.app_idle_quit_hours, {0, 720});
+    bool_f(vars, "power_mode", nova.power_mode);
+    bool_f(vars, "power_mode_gpu", nova.power_mode_gpu);
+    bool_f(vars, "power_mode_cpu", nova.power_mode_cpu);
+    bool_f(vars, "power_mode_inhibit", nova.power_mode_inhibit);
+    bool_f(vars, "pcsleep_enabled", sunshine.pcsleep_enabled);
+    bool_f(vars, "controller", input.controller);
+    bool_f(vars, "keyboard", input.keyboard);
+    bool_f(vars, "mouse", input.mouse);
+    bool_f(vars, "clipboard_sync", input.clipboard_sync);
+    bool_f(vars, "local_cursor", input.local_cursor);
+    bool_f(vars, "remote_text_context", input.remote_text_context);
+    bool_f(vars, "high_resolution_scrolling", input.high_resolution_scrolling);
+    bool_f(vars, "native_pen_touch", input.native_pen_touch);
+    bool_f(vars, "network_probe_enabled", nvhttp.network_probe_enabled);
+    bool_f(vars, "update_check", nova.update_check);
+    bool_f(vars, "notify_pre_releases", sunshine.notify_pre_releases);
+    bool_f(vars, "metadata_steam", library.metadata_steam);
+    bool_f(vars, "metadata_auto_fetch", library.metadata_auto_fetch);
+    int_between_f(vars, "metadata_ttl_days", library.metadata_ttl_days, {1, 365});
+    bool_f(vars, "art_prefer_official", library.art_prefer_official);
+    bool_f(vars, "art_allow_animated", library.art_allow_animated);
+    bool_f(vars, "art_nsfw", library.art_nsfw);
+    bool_f(vars, "art_humor", library.art_humor);
+    // web_client is live too: saving the config already switched the browser client on or off.
+    return restart;
   }
 
 #ifdef SUNSHINE_TESTS
