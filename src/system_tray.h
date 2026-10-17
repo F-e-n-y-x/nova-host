@@ -5,8 +5,12 @@
 #pragma once
 
 // standard includes
+#include <memory>
 #include <string>
 #include <string_view>
+
+// local includes
+#include "thread_safe.h"
 
 #ifdef _WIN32
 namespace lvh {
@@ -85,6 +89,16 @@ namespace system_tray {
    * @return 0 if processing was successful, non-zero otherwise.
    */
   int process_tray_events();
+
+  /**
+   * @brief Run the tray's event loop on the main thread, then wait until Nova is asked to stop.
+   *
+   * Nova keeps running without a tray (it couldn't be created at login, or it went away): returning
+   * at once used to shut the browser client down while the rest of Nova kept running.
+   *
+   * @param shutdown_event Raised when Nova is asked to stop.
+   */
+  void run_main_loop(const std::shared_ptr<safe::event_t<bool>> &shutdown_event);
 
   /**
    * @brief Exit the system tray.

@@ -22,6 +22,7 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <thread>
 
 // platform includes
 #include <arpa/inet.h>
@@ -504,7 +505,10 @@ namespace platf {
       BOOST_LOG(warning) << "Couldn't open url ["sv << url << "]: System: "sv << ec.message();
     } else {
       BOOST_LOG(info) << "Opened url ["sv << url << "]"sv;
-      child.detach();
+      std::thread([child = std::move(child)]() mutable {
+        std::error_code wait_ec;
+        child.wait(wait_ec);  // reaped here: Nova has no catch-all reaper
+      }).detach();
     }
   }
 

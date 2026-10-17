@@ -10,11 +10,15 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <atomic>
+#include <memory>
 #include <string>
 #include <thread>
 
 // local includes
 #include <src/config.h>
+#include <src/process.h>
+#include <src/utility.h>
 #include <src/web_client.h>
 
 #if defined(__linux__)
@@ -201,5 +205,35 @@ TEST(WebClientTest, RestartsACrashedSidecar) {
   EXPECT_EQ(s.last_error, "exited with code 3");
   web_client::apply(false);
   EXPECT_EQ(web_client::status().state, "off");
+}
+TEST(WebClientTest, ItsExitCodeSurvivesNovaCheckingTheApp) {
+  // Nova polls its app from several threads every few ms. That poll used to reap any exited child,
+  // so the sidecar's own wait got ECHILD and a crash was logged as "exited with code 0".
+  std::vector<proc::ctx_t> apps(1);
+  apps[0].id = "1";
+  apps[0].name = "Desktop";
+  proc::proc_t app {boost::this_process::environment(), std::move(apps)};
+  auto session = std::make_shared<rtsp_stream::launch_session_t>();
+  ASSERT_EQ(app.execute(1, session), 0);
+  std::atomic_bool polling {true};
+  std::thread poller {[&] {
+    while (polling) {
+      app.running();
+      std::this_thread::sleep_for(1ms);
+    }
+  }};
+  auto stop = util::fail_guard([&] {
+    polling = false;
+    poller.join();
+    app.terminate();
+  });
+
+  fake_sidecar_t fake {"time.sleep(0.3)\nsys.exit(3)\n"};
+  web_client::apply(true);
+  ASSERT_TRUE(eventually([&] {
+    return fake.starts() >= 2;
+  }, 8000ms));
+  EXPECT_EQ(web_client::status().last_error, "exited with code 3");
+  web_client::apply(false);
 }
 #endif

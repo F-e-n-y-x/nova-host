@@ -785,6 +785,11 @@ namespace system_tray {
     return tray_loop(1);
   }
 
+  void run_main_loop(const std::shared_ptr<safe::event_t<bool>> &shutdown_event) {
+    while (process_tray_events() == 0);
+    shutdown_event->view();
+  }
+
   int end_tray() {
     auto &worker = tray_worker_thread();
     worker.request_stop();

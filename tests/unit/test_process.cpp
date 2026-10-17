@@ -15,6 +15,8 @@
 #include <vector>
 
 #ifdef __linux__
+  #include <spawn.h>
+  #include <sys/wait.h>
   #include <unistd.h>
 #endif
 
@@ -475,5 +477,82 @@ TEST(ProcessTest, AGameWhoseWineHelpersLingerEndsWithinSeconds) {
     }
     EXPECT_EQ(proc.argv.front().find(tmp.path.string()), std::string::npos) << "left running: " << proc.argv.front();
   }
+}
+TEST(ProcessTest, CheckingTheAppLeavesOtherChildrenToTheirOwners) {
+  // running() is polled from several threads every few ms. It used to reap every exited child of
+  // Nova, so a helper's own wait (clipboard tool, xrandr, prep command) got ECHILD and failed.
+  auto p = make_proc(proc::ctx_t {});  // Desktop: no command
+  auto stop = util::fail_guard([&p]() {
+    p.terminate();
+  });
+  auto session = std::make_shared<rtsp_stream::launch_session_t>();
+  ASSERT_EQ(p.execute(1, session), 0);
+
+  pid_t pid = 0;
+  const char *argv[] {"/bin/sh", "-c", "exit 3", nullptr};
+  ASSERT_EQ(posix_spawn(&pid, argv[0], nullptr, nullptr, const_cast<char **>(argv), environ), 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds {300});  // the helper has exited
+  EXPECT_EQ(p.running(), 1);
+  int status = 0;
+  ASSERT_EQ(waitpid(pid, &status, 0), pid) << "running() reaped a child it didn't start";
+  EXPECT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 3);
+}
+
+TEST(ProcessTest, DetachedCommandsAndEndedAppsLeaveNoZombies) {
+  // Without a catch-all reaper, the children Nova lets go of must still be waited for.
+  const auto our_zombies = []() {
+    std::vector<int> pids;
+    for (const auto &proc : app_processes::snapshot()) {
+      if (proc.ppid == ::getpid() && proc.state == 'Z') {
+        pids.push_back(proc.pid);
+      }
+    }
+    return pids;
+  };
+  const auto before = our_zombies();
+  auto app = command_app("Game", "/bin/sleep 30");
+  app.detached = {"/bin/true"};
+  auto p = make_proc(app);
+  auto session = std::make_shared<rtsp_stream::launch_session_t>();
+  ASSERT_EQ(p.execute(1, session), 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds {300});
+  p.terminate();
+  std::this_thread::sleep_for(std::chrono::milliseconds {300});
+  EXPECT_EQ(our_zombies(), before) << "a detached command or the ended app was never waited for";
+}
+
+TEST(ProcessTest, TwoThreadsQuittingTheSameAppUndoItOnce) {
+  // /cancel, the web UI's "Close app" and the app exiting by itself can all end the app at once.
+  temp_dir_t tmp;
+  const auto undo_log = tmp.path / "undo.log";
+  auto app = command_app("Game", "/bin/sleep 30");
+  app.prep_cmds.emplace_back("/bin/true", "/bin/sh -c \"echo undo >> '" + undo_log.string() + "'; sleep 0.5\"", false);
+  auto p = make_proc(app);
+  auto session = std::make_shared<rtsp_stream::launch_session_t>();
+  ASSERT_EQ(p.execute(1, session), 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds {300});
+  ASSERT_EQ(p.running(), 1);
+
+  std::thread first {[&p]() {
+    p.terminate();
+  }};
+  std::this_thread::sleep_for(std::chrono::milliseconds {50});
+  std::thread second {[&p]() {
+    p.terminate();
+  }};
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_EQ(p.running(), 0) << "the app is being quit";
+  EXPECT_LT(std::chrono::steady_clock::now() - asked, std::chrono::milliseconds {200}) << "running() must not wait for terminate()";
+  first.join();
+  second.join();
+
+  std::ifstream in {undo_log};
+  int lines = 0;
+  for (std::string line; std::getline(in, line);) {
+    ++lines;
+  }
+  EXPECT_EQ(lines, 1) << "the undo command ran more than once";
+  EXPECT_EQ(p.running(), 0);
 }
 #endif

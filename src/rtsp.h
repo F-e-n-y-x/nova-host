@@ -52,15 +52,28 @@ namespace rtsp_stream {
   };
 
   /**
-   * @brief End a device's sessions that haven't started streaming yet (no first ping).
+   * @brief Whether a /launch or /resume from a device replaces one of its sessions here.
    *
-   * Called on that device's /launch and /resume: it has abandoned them. Streaming sessions and the
-   * device's virtual gamepads are left alone.
+   * A device streams once at a time, so asking again means it has given up on the old session,
+   * streaming or not (it lost the connection, or its app restarted). Left running, that session
+   * made the reconnect count as "another device" until its ping timeout.
+   *
+   * @param session_cert Client certificate of the existing session.
+   * @param cert Client certificate of the device asking now.
+   * @return True for the same device; never without a certificate.
+   */
+  bool replaced_by_reconnect(std::string_view session_cert, std::string_view cert);
+
+  /**
+   * @brief End the sessions a reconnecting device replaces (see replaced_by_reconnect()).
+   *
+   * Called on that device's /launch and /resume. The device's virtual gamepads are left alone, so
+   * the game keeps its controllers across the reconnect.
    *
    * @param cert The device's client certificate (PEM); empty does nothing.
    * @return How many sessions were ended.
    */
-  int end_stale_sessions_for_cert(std::string_view cert);
+  int end_sessions_replaced_by(std::string_view cert);
 
   /**
    * @brief Whether a new launch session replaces the one still waiting for its RTSP handshake.

@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -129,6 +130,20 @@ namespace proc {
 
   private:
     std::atomic<T> value_;
+  };
+
+  /**
+   * @brief A recursive mutex that proc_t can still be moved with (a moved-to proc_t gets a fresh one).
+   */
+  struct movable_mutex_t: std::recursive_mutex {
+    movable_mutex_t() = default;
+
+    movable_mutex_t(movable_mutex_t &&) noexcept {
+    }
+
+    movable_mutex_t &operator=(movable_mutex_t &&) noexcept {
+      return *this;
+    }
   };
 
   class proc_t {
@@ -261,7 +276,9 @@ namespace proc {
      */
     void apply_perf_env();
 
-    int _app_id;
+    /// Nova: one thread at a time starts, checks or ends the app. running() doesn't wait for it.
+    movable_mutex_t _mutex;
+    movable_atomic_t<int> _app_id;
     std::string _last_error;
 
     boost::process::v1::environment _env;
@@ -292,8 +309,11 @@ namespace proc {
      * @brief Nova: make the app open on the virtual display it is launched on (see vd_app_launch.h):
      * its own browser/Electron profile and the desktop session's private D-Bus, unless the app
      * sets "nova-vd-share-profile".
+     *
+     * @param vd_session_dir The virtual display's desktop session directory (may be empty), or
+     *        nullopt when no virtual display runs.
      */
-    void adapt_for_virtual_display();
+    void adapt_for_virtual_display(const std::optional<std::string> &vd_session_dir);
 
     // If no command associated with _app_id, yet it's still running
     bool placebo {};
