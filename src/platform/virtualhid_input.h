@@ -370,4 +370,13 @@ namespace platf::virtualhid {
    */
   bool configured_gamepad_supports_controller_extensions();
 
+  /**
+   * @brief Nova: the running app's controller choice, used for gamepads created from now on.
+   *
+   * @param choice "xbox", "ds5", "ds4" or "switch" (the app's own setting, beats `gamepad`);
+   *               "game" (a game with no setting: Xbox, when `gamepad` is auto);
+   *               anything else, e.g. "" (no app, or the desktop: the client-based choice).
+   */
+  void set_app_gamepad(std::string_view choice);
+
 }  // namespace platf::virtualhid

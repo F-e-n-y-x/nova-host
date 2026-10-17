@@ -431,6 +431,7 @@ profile the global settings apply.
 | `mangohud` | `true`/`false` | `MANGOHUD=1` (your `MangoHud.conf` still applies) |
 | `bitrate_kbps` | 0 (off), 500 – 800000 | Stream bitrate cap while this game runs: a device asking for more (at stream start or through `/bitrate`) gets this, and adaptive bitrate never climbs above it |
 | `power` | `default`, `performance`, `balanced` | Streaming power mode for this game: `performance` raises GPU/CPU performance even when `power_mode` is off, `balanced` leaves power settings alone even when it is on, `default` follows `power_mode` |
+| `gamepad` | `auto`, `xbox`, `ds5`, `ds4`, `switch` | Virtual controller this game gets, whatever pad the client has (beats the global [gamepad](#gamepad) setting). `auto` (or no key): see [gamepad](#gamepad). `ds5`/`ds4` also set `NOVA_PROTON_NATIVE_SONY=1`, so a Proton game sees the native PlayStation pad (button icons, gyro, touchpad) |
 
 On a virtual display, which sets its own frame cap at the stream's rate, the lower of the two caps is used.
 
@@ -974,6 +975,20 @@ value from apps.json `env` for that game only.
         <td>Description</td>
         <td colspan="2">
             The type of gamepad to emulate on the host.
+            <br>
+            <br>
+            Nova: with `auto`, a game Nova starts itself (a Proton, Lutris or command app) gets an
+            Xbox 360 controller, whatever pad the client has. Every game reads it through XInput,
+            while a virtual PlayStation pad is invisible to many Windows games under Proton: GTA V's
+            protonfix, for example, turns Wine's hidraw path off, so a DualSense never reaches XInput.
+            A game's own controller type (app editor, Performance, or `gamepad` in its
+            [nova-perf](#per-game-performance-profiles) profile) overrides both this and `auto`.
+            Steam games (`steam://`) and the desktop keep the choice from the client's pad below,
+            since Steam Input serves PlayStation pads (and their gyro) to every game.
+            <br>
+            <br>
+            Virtual devices are named "Nova …" (for example "Nova PS5 Controller"); their USB vendor
+            and product IDs are the real controller's, so drivers, SDL and games recognize them.
             @note{This option applies to FreeBSD, Linux, and Windows.}
             @note{When gamepad_driver is `vigembus` on Windows, only auto, x360, and ds4 are available.}
         </td>
@@ -1063,10 +1078,16 @@ value from apps.json `env` for that game only.
             gyro gets a DualSense. Pads without motion keep the usual choice.
             <br>
             <br>
-            Windows games run through Nova's GE-Proton launcher see these PlayStation pads as
-            XInput controllers (`nova-proton-run` sets `PROTON_SONY_HIDRAW_XINPUT=1`), because most
-            Windows games, such as GTA V, only read XInput. Put `NOVA_PROTON_NATIVE_SONY=1` in a
-            game's extra environment to keep the native DualSense for games that support it.
+            Games Nova starts itself get an Xbox controller instead (see [gamepad](#gamepad)), so
+            for gyro in such a game set its controller type to PlayStation in the app editor. Nova
+            asks a motion-capable client pad for motion as soon as it is announced, so turning the
+            pad or phone (at least 45°/s) creates the virtual pad like a button press does.
+            <br>
+            <br>
+            Windows games run through Nova's GE-Proton launcher otherwise see PlayStation pads as
+            XInput controllers (`nova-proton-run` sets `PROTON_SONY_HIDRAW_XINPUT=1`). That doesn't
+            help games whose protonfix turns Wine's hidraw path off (GTA V). A game set to
+            PlayStation gets `NOVA_PROTON_NATIVE_SONY=1`, keeping the native DualSense.
             @hint{Only applies when gamepad is set to auto. Linux uses uhid and the kernel's
             hid-playstation driver; the motion sensors show up as a separate
             "... Motion Sensors" event device.}

@@ -32,6 +32,7 @@
 #include "nova_compat.h"
 #include "nova_perf.h"
 #include "platform/common.h"
+#include "platform/virtualhid_input.h"
 #include "power_mode.h"
 #include "process.h"
 #include "system_tray.h"
@@ -217,6 +218,13 @@ namespace proc {
     BOOST_LOG(info) << "Performance profile for ["sv << _app.name << "]: "sv << nova_perf::to_json(_app.perf).dump();
   }
 
+  std::string_view app_gamepad_choice(const std::string &setting, nova_perf::launcher_e launcher) {
+    if (!setting.empty()) {
+      return setting;
+    }
+    return launcher == nova_perf::launcher_e::none || launcher == nova_perf::launcher_e::steam ? ""sv : "game"sv;
+  }
+
   int proc_t::execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
     _executing = true;
     auto executing_guard = util::fail_guard([this]() {
@@ -326,6 +334,10 @@ namespace proc {
 
     // Nova: this game's streaming power mode (raise, leave alone, or follow the host setting).
     power_mode::set_app_override(nova_perf::power_override(_app.perf));
+    // Nova: the virtual pad type for this game: its own setting, else Xbox, which every game reads.
+    // Steam games keep the client-based choice: Steam Input serves PlayStation pads (and their gyro)
+    // to any game. The desktop keeps it too.
+    platf::virtualhid::set_app_gamepad(app_gamepad_choice(_app.perf.gamepad, _app.launcher));
 
     if (!_app.output.empty() && _app.output != "null"sv) {
 #ifdef _WIN32
@@ -606,8 +618,9 @@ namespace proc {
 
     _app_id = -1;
     _app_started_at = 0;
-    // Nova: no game, no per-game power mode.
+    // Nova: no game, no per-game power mode or controller type.
     power_mode::set_app_override(std::nullopt);
+    platf::virtualhid::set_app_gamepad(""sv);
   }
 
   int proc_t::running_bitrate_cap() const {
@@ -1065,6 +1078,7 @@ namespace proc {
               {"mangohud", perf->get<bool>("mangohud"s, false)},
               {"bitrate_kbps", perf->get<int>("bitrate_kbps"s, 0)},
               {"power", perf->get<std::string>("power"s, "default")},
+              {"gamepad", perf->get<std::string>("gamepad"s, "")},
             };
           } else if (auto compat = app_node.get_child_optional("nova-compat"s)) {
             view["nova-compat"] = {

@@ -20,7 +20,7 @@ int main(int argc, char **argv) {
   else if (which == "ds5") profile = lvh::profiles::dualsense();
   else if (which == "ds4") profile = lvh::profiles::dualshock4();
   else profile = lvh::profiles::xbox_series();
-  profile.name = "Sunshine " + profile.name;
+  profile.name = "Nova " + profile.name.substr(profile.name.find(')') + 2);
   lvh::RuntimeOptions ro; ro.backend = lvh::BackendKind::platform_default;
   auto runtime = lvh::Runtime::create(ro);
   lvh::CreateGamepadOptions o; o.profile = profile; o.metadata.stable_id = "nova-padtest-0";

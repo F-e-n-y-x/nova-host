@@ -35,6 +35,17 @@ namespace input {
   void reset(std::shared_ptr<input_t> &input);
 
   /**
+   * @brief Nova: reset stream input for one session, unless a newer session of the same device took it over.
+   *
+   * A device that reconnects while its old session still runs (until the ping timeout) shares the
+   * retained input state; the old session ending must not release what the new one holds.
+   *
+   * @param input Shared stream input state to reset.
+   * @param mail The resetting session's mailbox.
+   */
+  void reset(std::shared_ptr<input_t> &input, const safe::mail_t &mail);
+
+  /**
    * @brief Destroy every retained virtual gamepad session.
    *
    * Retained gamepads survive a paused transport connection so they can be reused on resume. Call this when the
@@ -189,6 +200,27 @@ namespace input {
      * @param capabilities Client capability flags (LI_CCAP_*).
      */
     void send_controller_arrival(std::shared_ptr<input_t> &input, std::uint8_t controller_number, std::uint8_t type, std::uint16_t capabilities);
+
+    /**
+     * @brief Pass a controller motion packet through the stream input path synchronously.
+     *
+     * @param input Stream input state.
+     * @param controller_number Client-relative controller number.
+     * @param motion_type LI_MOTION_TYPE_ACCEL or LI_MOTION_TYPE_GYRO.
+     * @param x X axis sample.
+     * @param y Y axis sample.
+     * @param z Z axis sample.
+     */
+    /**
+     * @brief Whether the session with @p mail allocated @p input last (so its end may reset it).
+     *
+     * @param input Stream input state.
+     * @param mail Session mailbox.
+     * @return True for the newest session.
+     */
+    bool owns_input(const std::shared_ptr<input_t> &input, const safe::mail_t &mail);
+
+    void send_controller_motion(std::shared_ptr<input_t> &input, std::uint8_t controller_number, std::uint8_t motion_type, float x, float y, float z);
 
     /**
      * @brief Pass a controller state (MULTI_CONTROLLER) packet through the stream input path synchronously.

@@ -23,6 +23,7 @@ extern "C" {
 
 // local includes
 #include "src/config.h"
+#include "src/globals.h"
 #include "src/input.h"
 #include "src/platform/virtualhid_input.h"
 #include "src/utility.h"
@@ -414,6 +415,73 @@ TEST_F(InputGamepadSessionTest, LeftoversGoOnceTheReconnectedClientPlaysAnotherP
   EXPECT_EQ(input::testing::gamepad_id(second, 0), 0);
   EXPECT_EQ(input::testing::gamepad_id(second, 1), -1);
   EXPECT_EQ(runtime().active_device_count(), devices_before + 1);
+}
+
+TEST_F(InputGamepadSessionTest, ControllerBrieflyDroppedByTheClientKeepsItsPad) {
+  // Nebula drops a controller from the active mask when its on-screen controls hide. The game
+  // must not see an unplug and a replug (possibly of another type) when it comes back.
+  auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "mask-drop-client");
+  const auto devices_before = runtime().active_device_count();
+  input::testing::send_controller_arrival(stream_input, 0, LI_CTYPE_PS, LI_CCAP_GYRO | LI_CCAP_ACCEL);
+  input::testing::send_controller_state(stream_input, 0, 0x1, platf::A);
+  ASSERT_EQ(input::testing::gamepad_id(stream_input, 0), 0);
+
+  input::testing::send_controller_state(stream_input, 0, 0x0, 0);  // dropped
+  EXPECT_EQ(input::testing::gamepad_id(stream_input, 0), 0);
+  EXPECT_EQ(runtime().active_device_count(), devices_before + 1) << "not unplugged";
+
+  input::testing::send_controller_state(stream_input, 0, 0x1, platf::B);  // back
+  input::testing::release_stale_gamepads(stream_input);
+  EXPECT_EQ(input::testing::gamepad_id(stream_input, 0), 0);
+  EXPECT_EQ(runtime().active_device_count(), devices_before + 1) << "same pad, no replug";
+
+  // Gone for good: removed after the grace period.
+  input::testing::send_controller_state(stream_input, 0, 0x0, 0);
+  input::testing::release_stale_gamepads(stream_input);
+  EXPECT_EQ(input::testing::gamepad_id(stream_input, 0), -1);
+  EXPECT_EQ(runtime().active_device_count(), devices_before);
+}
+
+TEST_F(InputGamepadSessionTest, MotionPadIsAskedForMotionOnArrivalAndCreatedByAimingAlone) {
+  config::input.gamepad = "ds5";
+  auto mail = std::make_shared<safe::mail_raw_t>();
+  auto feedback = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
+  auto stream_input = input::alloc(mail, "gyro-client");
+  const auto devices_before = runtime().active_device_count();
+
+  input::testing::send_controller_arrival(stream_input, 0, LI_CTYPE_XBOX, LI_CCAP_GYRO | LI_CCAP_ACCEL);
+  bool accel = false;
+  bool gyro = false;
+  while (auto message = feedback->pop(std::chrono::milliseconds {0})) {
+    if (message->type == platf::gamepad_feedback_e::set_motion_event_state) {
+      accel |= message->data.motion_event_state.motion_type == LI_MOTION_TYPE_ACCEL;
+      gyro |= message->data.motion_event_state.motion_type == LI_MOTION_TYPE_GYRO;
+    }
+  }
+  EXPECT_TRUE(accel && gyro) << "motion is requested before the first button press";
+
+  // Sensor noise and gravity don't create a pad; turning the phone does.
+  input::testing::send_controller_motion(stream_input, 0, LI_MOTION_TYPE_GYRO, 3.0F, -2.0F, 1.0F);
+  input::testing::send_controller_motion(stream_input, 0, LI_MOTION_TYPE_ACCEL, 0.0F, 9.8F, 0.0F);
+  EXPECT_EQ(input::testing::gamepad_id(stream_input, 0), -1);
+  input::testing::send_controller_motion(stream_input, 0, LI_MOTION_TYPE_GYRO, 0.0F, 120.0F, 0.0F);
+  ASSERT_EQ(input::testing::gamepad_id(stream_input, 0), 0);
+  EXPECT_EQ(runtime().active_device_count(), devices_before + 1);
+  auto *adapter = platf::virtualhid::gamepad_adapter_for_testing(context(), 0);
+  ASSERT_NE(adapter, nullptr);
+  ASSERT_TRUE(adapter->state().gyroscope) << "the aiming sample reached the virtual DualSense";
+  EXPECT_FLOAT_EQ(adapter->state().gyroscope->y, 120.0F);
+}
+
+TEST_F(InputGamepadSessionTest, OldSessionOfAReconnectedDeviceDoesNotResetTheNewOnesInput) {
+  auto old_mail = std::make_shared<safe::mail_raw_t>();
+  auto new_mail = std::make_shared<safe::mail_raw_t>();
+  auto first = input::alloc(old_mail, "zombie-device");
+  EXPECT_TRUE(input::testing::owns_input(first, old_mail));
+  auto second = input::alloc(new_mail, "zombie-device");  // the old session still runs
+  ASSERT_EQ(first, second) << "the device keeps its pads";
+  EXPECT_FALSE(input::testing::owns_input(first, old_mail)) << "the old session's end must not release the new one's input";
+  EXPECT_TRUE(input::testing::owns_input(second, new_mail));
 }
 
 TEST_F(InputGamepadSessionTest, RefreshesSharedVirtualInputAfterLicenseStateChanges) {

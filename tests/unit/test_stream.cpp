@@ -18,6 +18,8 @@
 
 // local includes
 #include <src/network.h>
+#include <src/rtsp.h>
+#include <src/stream.h>
 
 namespace stream {
   std::vector<uint8_t> concat_and_insert(uint64_t insert_size, uint64_t slice_size, const std::string_view &data1, const std::string_view &data2);
@@ -84,4 +86,14 @@ TEST(ControlPacketTests, AcceptsTypeAndPayload) {
   ASSERT_TRUE(message);
   EXPECT_EQ(message->first, 0x0206);
   EXPECT_EQ(message->second, "abc");
+}
+
+TEST(StreamInputRelease, HeldInputIsReleasedAfterShortClientSilenceNotAtThePingTimeout) {
+  using namespace std::chrono_literals;
+  const auto t0 = std::chrono::steady_clock::now();  // last packet from the client
+  const auto deadline = t0 + 10s;  // ping_timeout = 10 s
+  EXPECT_FALSE(stream::input_silence_exceeded(t0 + 1s, deadline, 10s));
+  EXPECT_TRUE(stream::input_silence_exceeded(t0 + 1600ms, deadline, 10s));
+  // A ping timeout no longer than the threshold leaves it to the timeout.
+  EXPECT_FALSE(stream::input_silence_exceeded(t0 + 1600ms, t0 + 1s, 1s));
 }

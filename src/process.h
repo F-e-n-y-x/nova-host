@@ -131,6 +131,16 @@ namespace proc {
     std::atomic<T> value_;
   };
 
+  /**
+   * @brief Nova: the controller choice handed to platf::virtualhid::set_app_gamepad() for an app.
+   *
+   * @param setting The app's `nova-perf` gamepad ("" = auto).
+   * @param launcher How the app starts.
+   * @return The setting; else "game" (an Xbox pad) for games Nova starts itself, "" for Steam games
+   *         and the desktop (the client-based choice).
+   */
+  std::string_view app_gamepad_choice(const std::string &setting, nova_perf::launcher_e launcher);
+
   class proc_t {
   public:
     KITTY_DEFAULT_CONSTR_MOVE_THROW(proc_t)
