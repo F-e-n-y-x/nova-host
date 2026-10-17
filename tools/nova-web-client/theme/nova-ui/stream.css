@@ -110,35 +110,49 @@ canvas.video-stream { object-fit: contain; }
 .nv-stream-ui button, .nv-stream-ui a { touch-action: manipulation; }
 .nv-stream-ui .nv-sheet__body, .nv-veil__log { touch-action: pan-y; }
 
-/* ------------------------------------------------------------------ top bar */
-.nv-bar {
-  position: fixed; left: 0; right: 0; top: 0; z-index: 3;
-  display: flex; align-items: center; gap: 12px;
-  padding: calc(12px + var(--nv-safe-top)) max(16px, var(--nv-safe-right)) 28px max(16px, var(--nv-safe-left));
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.45) 55%, transparent 100%);
-  transform: translateY(-100%); opacity: 0; visibility: hidden;
-  transition: transform 280ms var(--nv-ease-out), opacity 200ms ease-out, visibility 0s linear 280ms;
+/* ------------------------------------------------------------------ dock */
+/* A compact toolbar at the top centre: it covers as little of the game as possible, and only its
+   own buttons take the pointer. */
+.nv-dock {
+  position: fixed; z-index: 3; top: calc(10px + var(--nv-safe-top)); left: 50%;
+  display: flex; align-items: center; gap: 2px; max-width: calc(100vw - 24px); padding: 4px;
+  border-radius: var(--nv-radius-pill); border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(14, 14, 16, 0.86); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, calc(-100% - 16px)); opacity: 0; visibility: hidden;
+  transition: transform 260ms var(--nv-ease-out), opacity 180ms ease-out, visibility 0s linear 260ms;
 }
-.nv-bar.is-shown { transform: none; opacity: 1; visibility: visible; transition: transform 280ms var(--nv-ease-out), opacity 200ms ease-out, visibility 0s; }
-/* The bar is a full-width strip with a fade: only its own controls take the pointer, so clicks on
-   the gradient and the empty middle go straight to the game underneath. */
-.nv-stream-ui > .nv-bar { pointer-events: none; }
-.nv-bar.is-shown button, .nv-bar.is-shown a, .nv-bar.is-shown .nv-chip { pointer-events: auto; }
-.nv-bar__back { color: var(--nv-text); }
-.nv-bar__title { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.nv-bar__title .nv-logo span { display: none; }
-.nv-bar__name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6); }
-.nv-bar__chips { display: flex; gap: 6px; min-width: 0; overflow: hidden; }
-.nv-bar__spacer { flex: 1; }
-.nv-bar__actions { display: flex; align-items: center; gap: 4px; }
-.nv-bar .nv-icon-btn { width: 44px; height: 44px; color: var(--nv-text); background: rgba(17, 17, 19, 0.55); border: 1px solid rgba(255, 255, 255, 0.06); }
-.nv-bar .nv-icon-btn:hover { background: rgba(35, 35, 40, 0.9); }
-.nv-bar .nv-icon-btn[aria-pressed="true"] { color: var(--nv-accent-text); background: rgba(29, 24, 56, 0.9); }
-.nv-bar__menu { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px 0 12px; border-radius: var(--nv-radius-lg); border: 0; background: var(--nv-accent); color: #fff; font-size: 14px; font-weight: 500; }
-.nv-bar__menu:hover { background: var(--nv-accent-hover); }
-.nv-bar__menu kbd { margin-left: 4px; font-family: var(--nv-font-sans); font-size: 11px; opacity: 0.75; }
+.nv-dock.is-shown { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition: transform 260ms var(--nv-ease-out), opacity 180ms ease-out, visibility 0s; }
+.nv-dock__btn {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--nv-text-secondary); text-decoration: none; cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.nv-dock__btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--nv-text); }
+.nv-dock__btn:focus-visible { outline: 2px solid var(--nv-focus); outline-offset: -2px; }
+.nv-dock__btn[aria-pressed="true"] { background: var(--nv-accent-tint); color: var(--nv-accent-text); }
+.nv-dock__btn[data-nv-menu-button] { background: var(--nv-accent); color: #fff; }
+.nv-dock__btn[data-nv-menu-button]:hover { background: var(--nv-accent-hover); }
+.nv-dock__title { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 240px; padding: 0 10px 0 6px; }
+.nv-dock__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.nv-dock__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--nv-success); box-shadow: 0 0 0 3px var(--nv-success-tint); }
+.nv-dock[data-net="poor"] .nv-dock__dot { background: var(--nv-warning); box-shadow: 0 0 0 3px var(--nv-warning-tint); }
+.nv-dock[data-net="lost"] .nv-dock__dot { background: var(--nv-danger); box-shadow: 0 0 0 3px var(--nv-danger-tint); }
+.nv-dock__sep { flex: none; width: 1px; height: 22px; margin: 0 4px; background: rgba(255, 255, 255, 0.1); }
+.nv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* touch: a small handle that brings the bar back */
+/* connection interrupted: over the game, under the dock */
+.nv-net {
+  position: fixed; z-index: 4; top: calc(64px + var(--nv-safe-top)); left: 50%; transform: translate(-50%, -6px);
+  display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: var(--nv-radius-pill);
+  background: rgba(28, 23, 16, 0.92); border: 1px solid rgba(232, 169, 63, 0.35); color: var(--nv-warning); font-size: 13px; font-weight: 500;
+  opacity: 0; visibility: hidden; pointer-events: none !important;
+  transition: opacity 200ms ease-out, transform 260ms var(--nv-ease-out), visibility 0s linear 260ms;
+}
+.nv-net.is-shown { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity 200ms ease-out, transform 260ms var(--nv-ease-out), visibility 0s; }
+.nv-net .nv-spinner { width: 14px; height: 14px; border-width: 2px; }
+
+/* touch: a small handle that brings the dock back */
 .nv-handle {
   position: fixed; z-index: 2; top: calc(6px + var(--nv-safe-top)); left: 50%; transform: translateX(-50%);
   display: none; place-items: center; width: 88px; height: 32px; padding: 0; border: 0; background: none;
@@ -147,7 +161,7 @@ canvas.video-stream { object-fit: contain; }
 .nv-handle::before { content: ""; width: 44px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.85); box-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
 .nv-handle.is-dim { opacity: 0.22; }
 .is-touch .nv-handle { display: grid; }
-.nv-bar.is-shown ~ .nv-handle { opacity: 0; pointer-events: none; }
+.nv-dock.is-shown ~ .nv-handle { opacity: 0; pointer-events: none; }
 
 /* --------------------------------------------------------------- stats HUD */
 .nv-hud {
@@ -159,7 +173,7 @@ canvas.video-stream { object-fit: contain; }
 .nv-hud.is-shown { display: flex; animation: nv-fade 200ms ease-out; }
 .nv-hud__close {
   pointer-events: auto; align-self: center; display: grid; place-items: center; width: 28px; height: 28px; margin-left: 4px;
-  padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.08); color: var(--nv-text-muted); font-size: 16px; line-height: 1; cursor: pointer;
+  padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.08); color: var(--nv-text-muted); cursor: pointer;
 }
 .nv-hud__close:hover { background: rgba(255, 255, 255, 0.16); color: var(--nv-text); }
 .nv-hud__item { display: flex; flex-direction: column; gap: 1px; min-width: 44px; }
@@ -226,6 +240,7 @@ canvas.video-stream { object-fit: contain; }
 }
 @keyframes nv-breathe { 0%, 100% { opacity: 0.45; transform: scale(0.94); } 50% { opacity: 1; transform: scale(1.04); } }
 .nv-veil.is-error .nv-veil__ring { display: none; }
+.nv-veil.is-reconnect .nv-veil__ring { animation-duration: 1.2s; }
 .nv-veil__title { font-size: 22px; line-height: 28px; margin-bottom: 8px; }
 .nv-veil__status { min-height: 20px; color: var(--nv-text-secondary); font-size: 14px; }
 .nv-veil__steps { display: flex; gap: 6px; margin: 20px 0 0; padding: 0; list-style: none; }
@@ -258,12 +273,8 @@ canvas.video-stream { object-fit: contain; }
 
 /* ------------------------------------------------------------------ phones */
 @media (max-width: 720px), (max-height: 500px) {
-  .nv-bar { gap: 8px; padding-top: calc(8px + var(--nv-safe-top)); }
-  .nv-bar__chips { display: none; }
-  .nv-bar .nv-icon-btn { width: 40px; height: 40px; }
-  .nv-bar__menu { padding: 0 12px; }
-  .nv-bar__menu span, .nv-bar__menu kbd { display: none; }
-  .nv-bar [data-nv-optional]:not([data-nv-keep]) { display: none; }
+  .nv-dock__title { max-width: 120px; }
+  .nv-hud { flex-wrap: wrap; max-width: calc(100vw - 32px); }
   .nv-hud { gap: 12px; padding: 8px 12px; }
   .nv-veil__art { width: 104px; margin-bottom: 18px; }
   .nv-veil__title { font-size: 19px; line-height: 24px; }
@@ -281,19 +292,6 @@ canvas.video-stream { object-fit: contain; }
 }
 
 /* --------------------------------------------------------- one pointer only */
-/* While playing, the PC's own pointer is in the video, so the browser's is hidden over the stream.
-   It comes back over Nova's controls (top bar buttons, menu, dialogs) so they stay usable. */
-body.nv-playing, body.nv-playing * { cursor: none !important; }
-body.nv-playing .nv-stream-ui .nv-bar.is-shown button,
-body.nv-playing .nv-stream-ui .nv-bar.is-shown a,
-body.nv-playing .nv-stream-ui .nv-hud__close,
-body.nv-playing .nv-stream-ui .nv-handle,
-body.nv-playing .nv-stream-ui .nv-sheet,
-body.nv-playing .nv-stream-ui .nv-sheet *,
-body.nv-playing .nv-stream-ui .nv-veil:not(.is-gone),
-body.nv-playing .nv-stream-ui .nv-veil:not(.is-gone) *,
-body.nv-playing .nv-stream-ui [role="dialog"],
-body.nv-playing .nv-stream-ui [role="dialog"] * { cursor: auto !important; }
-body.nv-playing .nv-stream-ui .nv-sheet button,
-body.nv-playing .nv-stream-ui .nv-bar.is-shown button,
-body.nv-playing .nv-stream-ui [role="dialog"] button { cursor: pointer !important; }
+/* While playing, the PC's own pointer is in the video, so the browser's is hidden over the stream
+   only. Nova's controls keep their normal pointer. */
+body.nv-playing #root, body.nv-playing #root *, body.nv-playing #input { cursor: none; }
