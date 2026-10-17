@@ -8,6 +8,8 @@
 #include <chrono>
 #include <fcntl.h>
 #include <filesystem>
+#include <functional>
+#include <string>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -83,6 +85,26 @@ namespace platf {
    * @return `true` when the environment is safe to use; `false` if a variable could not be removed.
    */
   bool sanitize_process_environment();
+
+  /**
+   * @brief Whether a local X display (":N") still accepts connections.
+   *
+   * @param display Display name such as ":0" or ":0.0"; other forms always count as reachable.
+   * @return False when nothing listens on its socket any more.
+   */
+  bool x_display_reachable(const std::string &display);
+
+  /**
+   * @brief Turn an exit(1) caused by the desktop's X server going away (logout) into a clean exit.
+   *
+   * The tray toolkit (Qt's xcb) and Xlib's default handler call exit(1) when their X connection
+   * breaks, so systemd counted every logout as a failure and restarted Nova into the dying session.
+   * At exit, when the process wasn't shutting down and @p display is gone, it exits with 0 instead.
+   *
+   * @param display The desktop's X display (Nova's $DISPLAY at start).
+   * @param shutting_down True once Nova's own shutdown started (that exit status is kept).
+   */
+  void exit_cleanly_when_display_lost(std::string display, std::function<bool()> shutting_down);
 
   /**
    * @brief Open a DRM card node and drop implicit DRM master, if any.

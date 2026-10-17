@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <bitset>
+#include <mutex>
 #include <sstream>
 #include <thread>
 
@@ -83,9 +84,11 @@ namespace platf {
       auto buf = sample_buf.data();
       int status;
       if (pa_simple_read(mic.get(), buf, sample_size * sizeof(float), &status)) {
-        BOOST_LOG(error) << "pa_simple_read() failed: "sv << pa_strerror(status);
+        // Usually the sound server restarted: the capture loop rebuilds the stream (and the
+        // control reconnects) instead of ending audio for the rest of the session.
+        BOOST_LOG(warning) << "pa_simple_read() failed: "sv << pa_strerror(status) << "; reinitializing audio capture"sv;
 
-        return capture_e::error;
+        return capture_e::reinit;
       }
 
       return capture_e::ok;
@@ -307,13 +310,77 @@ namespace platf {
       std::unique_ptr<std::function<void(ctx_t::pointer)>> events_cb;  ///< Callback that translates PulseAudio context updates into events.
 
       std::jthread worker;  ///< Thread running the PulseAudio mainloop.
+      std::mutex mutex;  ///< Serializes the public calls, so none uses the context while it is rebuilt.
+
+      /**
+       * @brief Wait for an operation's callback, giving up when the server stops answering.
+       *
+       * A context that failed (sound server restarted) returns no operation, and one already
+       * sent never calls back, so an unbounded wait would hang the caller for good.
+       *
+       * @param op The operation, null when it couldn't be sent.
+       * @param alarm The alarm its callback rings.
+       * @return True when the callback rang.
+       */
+      static bool wait(op_t &op, const safe::alarm_t<int> &alarm) {
+        if (!op) {
+          return false;
+        }
+        if (!alarm->wait_for(2s)) {
+          BOOST_LOG(warning) << "PulseAudio: no answer from the sound server in 2 s"sv;
+          // ponytail: a callback already running on the mainloop thread can still race this cancel.
+          pa_operation_cancel(op.get());
+          return false;
+        }
+        return true;
+      }
+
+      /**
+       * @brief Reconnect when the sound server went away (e.g. a PipeWire restart).
+       *
+       * The server's null sinks went with it, so they are made again. Called with `mutex` held.
+       *
+       * @return True when the context is ready.
+       */
+      bool ensure_connected() {
+        if (ctx && pa_context_get_state(ctx.get()) == PA_CONTEXT_READY) {
+          return true;
+        }
+        BOOST_LOG(warning) << "PulseAudio: lost the sound server; reconnecting"sv;
+        disconnect();
+        index.stereo = index.surround51 = index.surround71 = PA_INVALID_INDEX;
+        // Never autospawn a PulseAudio daemon into a desktop whose PipeWire is restarting.
+        if (init(PA_CONTEXT_NOAUTOSPAWN)) {
+          disconnect();
+          return false;
+        }
+        BOOST_LOG(info) << "PulseAudio: reconnected"sv;
+        sink_info_locked();
+        return true;
+      }
+
+      /**
+       * @brief Stop the mainloop thread and drop the context.
+       */
+      void disconnect() {
+        if (worker.joinable()) {
+          if (PA_CONTEXT_IS_GOOD(pa_context_get_state(ctx.get()))) {
+            pa_context_disconnect(ctx.get());
+          }
+          pa_mainloop_quit(loop.get(), 0);
+          worker.join();
+        }
+        ctx.reset();
+        loop.reset();
+      }
 
       /**
        * @brief Initialize PulseAudio mainloop, context, and Sunshine null sinks.
        *
+       * @param flags Connect flags (no autospawn when reconnecting).
        * @return 0 on success; nonzero or negative platform status on failure.
        */
-      int init() {
+      int init(pa_context_flags_t flags = PA_CONTEXT_NOFLAGS) {
         events = std::make_unique<safe::event_t<ctx_event_e>>();
         loop.reset(pa_mainloop_new());
         ctx.reset(pa_context_new(pa_mainloop_get_api(loop.get()), "sunshine"));
@@ -342,7 +409,7 @@ namespace platf {
 
         pa_context_set_state_callback(ctx.get(), ctx_state_cb, events_cb.get());
 
-        auto status = pa_context_connect(ctx.get(), nullptr, PA_CONTEXT_NOFLAGS, nullptr);
+        auto status = pa_context_connect(ctx.get(), nullptr, flags, nullptr);
         if (status) {
           BOOST_LOG(error) << "Couldn't connect to pulseaudio: "sv << pa_strerror(status);
           return -1;
@@ -362,8 +429,9 @@ namespace platf {
           loop.get()
         };
 
-        auto event = events->pop();
-        if (event == failed) {
+        auto event = events->pop(5s);
+        if (!event || *event != ready) {
+          BOOST_LOG(error) << "Couldn't connect to pulseaudio"sv;
           return -1;
         }
 
@@ -391,7 +459,9 @@ namespace platf {
           ),
         };
 
-        alarm->wait();
+        if (!wait(op, alarm)) {
+          return PA_INVALID_INDEX;
+        }
         return *alarm->status();
       }
 
@@ -412,9 +482,7 @@ namespace platf {
           pa_context_unload_module(ctx.get(), i, success_cb, alarm.get())
         };
 
-        alarm->wait();
-
-        if (*alarm->status()) {
+        if (!wait(op, alarm) || *alarm->status()) {
           BOOST_LOG(error) << "Couldn't unload null-sink with index ["sv << i << "]: "sv << pa_strerror(pa_context_errno(ctx.get()));
           return -1;
         }
@@ -428,6 +496,19 @@ namespace platf {
        * @return Host and virtual sink names when the backend can report them.
        */
       std::optional<sink_t> sink_info() override {
+        std::lock_guard lg {mutex};
+        if (!ensure_connected()) {
+          return std::nullopt;
+        }
+        return sink_info_locked();
+      }
+
+      /**
+       * @brief sink_info() with `mutex` held and the context ready.
+       *
+       * @return Host and virtual sink names when the backend can report them.
+       */
+      std::optional<sink_t> sink_info_locked() {
         constexpr auto stereo = "sink-sunshine-stereo";
         constexpr auto surround51 = "sink-sunshine-surround51";
         constexpr auto surround71 = "sink-sunshine-surround71";
@@ -475,9 +556,7 @@ namespace platf {
           return std::nullopt;
         }
 
-        alarm->wait();
-
-        if (*alarm->status()) {
+        if (!wait(op, alarm) || *alarm->status()) {
           return std::nullopt;
         }
 
@@ -533,6 +612,10 @@ namespace platf {
        * @return Sinks with Nova's own `sink-sunshine-*` sinks marked virtual.
        */
       std::vector<sink_desc_t> list_sinks() override {
+        std::lock_guard lg {mutex};
+        if (!ensure_connected()) {
+          return {};
+        }
         std::vector<sink_desc_t> sinks;
         auto alarm = safe::make_alarm<int>();
 
@@ -550,12 +633,7 @@ namespace platf {
         };
 
         op_t op {pa_context_get_sink_info_list(ctx.get(), cb<pa_sink_info *>, &f)};
-        if (!op) {
-          return {};
-        }
-
-        alarm->wait();
-        if (*alarm->status()) {
+        if (!wait(op, alarm) || *alarm->status()) {
           return {};
         }
         return sinks;
@@ -569,6 +647,7 @@ namespace platf {
           if (!server_info) {
             BOOST_LOG(error) << "Couldn't get pulseaudio server info: "sv << pa_strerror(pa_context_errno(ctx));
             alarm->ring(-1);
+            return;
           }
 
           if (server_info->default_sink_name) {
@@ -578,7 +657,7 @@ namespace platf {
         };
 
         op_t server_op {pa_context_get_server_info(ctx.get(), cb<pa_server_info *>, &server_f)};
-        alarm->wait();
+        wait(server_op, alarm);
         // No need to check status. If it failed just return default name.
         return sink_name;
       }
@@ -614,7 +693,7 @@ namespace platf {
 
         op_t sink_op {pa_context_get_sink_info_by_name(ctx.get(), sink_name.c_str(), cb<pa_sink_info *>, &sink_f)};
 
-        alarm->wait();
+        wait(sink_op, alarm);
         // No need to check status. If it failed just return default name.
         BOOST_LOG(info) << "Found default monitor by name: "sv << monitor_name;
         return monitor_name;
@@ -632,6 +711,10 @@ namespace platf {
        * @return Microphone capture object for the requested audio layout.
        */
       std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size, bool continuous_audio, [[maybe_unused]] bool host_audio_enabled) override {
+        std::lock_guard lg {mutex};
+        if (!ensure_connected()) {
+          return nullptr;
+        }
         // Sink choice priority:
         // 1. Config sink
         // 2. Last sink swapped to (Usually virtual in this case)
@@ -657,6 +740,9 @@ namespace platf {
 
 #ifdef SUNSHINE_BUILD_PIPEWIRE_MIC
       int write_mic_data(const char *data, std::size_t size, std::uint16_t seq) override {
+        if (mic_out && mic_out->lost()) {
+          mic_out.reset();  // PipeWire restarted: make "Nova Mic" again on the new server
+        }
         if (!mic_out) {
           mic_out = pw_mic::create();
           if (!mic_out) {
@@ -682,6 +768,10 @@ namespace platf {
       }
 
       int set_sink(const std::string &sink) override {
+        std::lock_guard lg {mutex};
+        if (!ensure_connected()) {
+          return -1;
+        }
         auto alarm = safe::make_alarm<int>();
 
         BOOST_LOG(info) << "Setting default sink to: ["sv << sink << "]"sv;
@@ -699,8 +789,7 @@ namespace platf {
           return -1;
         }
 
-        alarm->wait();
-        if (*alarm->status()) {
+        if (!wait(op, alarm) || *alarm->status()) {
           BOOST_LOG(error) << "Couldn't set default-sink ["sv << sink << "]: "sv << pa_strerror(pa_context_errno(ctx.get()));
 
           return -1;
@@ -712,20 +801,14 @@ namespace platf {
       }
 
       ~server_t() override {
-        unload_null(index.stereo);
-        unload_null(index.surround51);
-        unload_null(index.surround71);
-
-        if (worker.joinable()) {
-          pa_context_disconnect(ctx.get());
-
-          KITTY_WHILE_LOOP(auto event = events->pop(), event != terminated && event != failed, {
-            event = events->pop();
-          })
-
-          pa_mainloop_quit(loop.get(), 0);
-          worker.join();
+        std::lock_guard lg {mutex};
+        // A server that went away took its sinks with it.
+        if (ctx && pa_context_get_state(ctx.get()) == PA_CONTEXT_READY) {
+          unload_null(index.stereo);
+          unload_null(index.surround51);
+          unload_null(index.surround71);
         }
+        disconnect();
       }
     };
   }  // namespace pa

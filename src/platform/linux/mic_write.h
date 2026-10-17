@@ -30,6 +30,12 @@ namespace platf::pw_mic {
      * @return Number of bytes consumed, or -1 on failure.
      */
     virtual int write(const char *data, std::size_t size, std::uint16_t seq) = 0;
+
+    /**
+     * @brief Whether the PipeWire connection went away (e.g. a PipeWire restart); the source is then gone too.
+     * @return True when this object should be replaced by a new one.
+     */
+    virtual bool lost() const = 0;
   };
 
   /**

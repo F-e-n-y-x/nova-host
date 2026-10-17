@@ -3,6 +3,7 @@
  * @brief Definitions for audio capture and encoding.
  */
 // standard includes
+#include <mutex>
 #include <thread>
 
 // lib includes
@@ -284,14 +285,55 @@ namespace audio {
     }
   }
 
+  namespace {
+    /**
+     * @brief The audio context the remote mic keeps while its packets flow.
+     *
+     * With audio streaming off nothing else holds the context, and taking a fresh ref per packet
+     * built and tore down the whole PulseAudio control (and its sinks) 50 times a second.
+     */
+    struct mic_hold_t {
+      std::mutex mutex;
+      audio_ctx_ref_t ref;
+      std::chrono::steady_clock::time_point last;  ///< Last mic packet.
+      bool release_pending = false;
+    };
+
+    mic_hold_t &mic_hold() {
+      static auto *hold = new mic_hold_t;  // leaked: the release task may run during exit
+      return *hold;
+    }
+
+    constexpr auto mic_idle = 5s;  ///< Drop the context this long after the last mic packet.
+
+    void release_idle_mic() {
+      auto &hold = mic_hold();
+      std::lock_guard lg {hold.mutex};
+      const auto idle = std::chrono::steady_clock::now() - hold.last;
+      if (idle < mic_idle) {
+        task_pool.pushDelayed(release_idle_mic, mic_idle - idle);
+        return;
+      }
+      hold.ref = audio_ctx_ref_t {};
+      hold.release_pending = false;
+    }
+  }  // namespace
+
   int write_mic_data(const std::uint8_t *data, std::size_t size, std::uint16_t seq) {
-    // During an active stream the capture pipeline already holds the audio
-    // context, so this acquire is a cheap refcount bump, not a start/stop.
-    auto ref = get_audio_ctx_ref();
-    if (!ref || !ref->control) {
+    auto &hold = mic_hold();
+    std::lock_guard lg {hold.mutex};
+    hold.last = std::chrono::steady_clock::now();
+    if (!hold.ref) {
+      hold.ref = get_audio_ctx_ref();
+    }
+    if (!hold.release_pending) {
+      hold.release_pending = true;
+      task_pool.pushDelayed(release_idle_mic, mic_idle);
+    }
+    if (!hold.ref || !hold.ref->control) {
       return -1;
     }
-    return ref->control->write_mic_data(reinterpret_cast<const char *>(data), size, seq);
+    return hold.ref->control->write_mic_data(reinterpret_cast<const char *>(data), size, seq);
   }
 
   audio_ctx_ref_t get_audio_ctx_ref() {
