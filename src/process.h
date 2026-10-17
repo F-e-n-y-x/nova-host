@@ -90,6 +90,7 @@ namespace proc {
     std::uint32_t steam_appid = 0;  ///< Matched Steam app id ("nova-steam-appid"), or 0.
     nova_compat::options_t compat;  ///< Windows compatibility options ("nova-compat").
     bool vd_share_profile = false;  ///< Nova: on a virtual display, keep the desktop's browser profile and D-Bus ("nova-vd-share-profile").
+    std::string vd_steam;  ///< Nova: "restart", "refuse" or "desktop" for a Steam already open on another display ("nova-vd-steam"); empty = virtual_display_steam.
     nova_perf::profile_t perf;  ///< Performance profile ("nova-perf", or the legacy "nova-compat" fields).
     nova_perf::launcher_e launcher = nova_perf::launcher_e::command;  ///< How the app starts.
   };
@@ -294,6 +295,23 @@ namespace proc {
      * sets "nova-vd-share-profile".
      */
     void adapt_for_virtual_display();
+
+    /**
+     * @brief Nova: a Steam launch on a virtual display while Steam runs on another display would
+     * open the game there. Close that Steam (virtual_display_steam = restart) so the launch starts
+     * it on the virtual display, or refuse the launch, or leave it be.
+     *
+     * @return Why the launch is refused, or nullopt to go ahead.
+     */
+    std::optional<std::string> move_steam_to_virtual_display();
+
+    /**
+     * @brief Nova: the environment of an app launched on the desktop (the virtual-display variables put back).
+     * @return The environment.
+     */
+    boost::process::v1::environment desktop_env();
+
+    std::string _steam_moved;  ///< Nova: the Steam command (steam_prefix()) moved to the virtual display, to start on the desktop again afterwards; empty when none.
 
     // If no command associated with _app_id, yet it's still running
     bool placebo {};

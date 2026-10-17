@@ -303,13 +303,15 @@ namespace proc {
         _env.erase(key);
       }
     }
+    bool on_virtual_display = false;
     {
       const auto base_preload = _vd_base_env["LD_PRELOAD"].value_or(std::string {});
       const auto vd_env = display_follow::app_env(launch_session->surround_info & 65535, launch_session->host_audio, base_preload);
       for (const auto &[key, value] : vd_env) {
         _env[key] = value;
       }
-      if (!vd_env.empty()) {
+      on_virtual_display = !vd_env.empty();
+      if (on_virtual_display) {
         BOOST_LOG(info) << "Launching ["sv << _app.name << "] on virtual display "sv << _env["DISPLAY"].to_string();
         adapt_for_virtual_display();
       }
@@ -322,6 +324,14 @@ namespace proc {
       _last_error = std::move(*missing);
       _app_id = 0;
       return 404;
+    }
+    if (on_virtual_display) {
+      if (auto why = move_steam_to_virtual_display()) {
+        BOOST_LOG(warning) << "Not launching ["sv << _app.name << "]: "sv << *why;
+        _last_error = std::move(*why);
+        _app_id = 0;
+        return 503;
+      }
     }
 
     // Nova: this game's streaming power mode (raise, leave alone, or follow the host setting).
@@ -471,6 +481,67 @@ namespace proc {
     }
   }
 
+  boost::process::v1::environment proc_t::desktop_env() {
+    auto env = _env;
+    for (const auto &[key, value] : _vd_base_env) {
+      if (value) {
+        env[key] = *value;
+      } else {
+        env.erase(key);
+      }
+    }
+    for (const auto &[key, old] : _perf_saved) {
+      if (old) {
+        env[key] = *old;
+      } else {
+        env.erase(key);
+      }
+    }
+    for (const auto &key : nova_compat::env_keys()) {
+      env.erase(key);
+    }
+    return env;
+  }
+
+  std::optional<std::string> proc_t::move_steam_to_virtual_display() {
+    const auto steam_cmd = vd_app_launch::steam_prefix(_app.cmd);
+    if (steam_cmd.empty()) {
+      return std::nullopt;
+    }
+    const auto display = _env["DISPLAY"].to_string();
+    const auto steam = vd_app_launch::find_steam("/proc");
+    if (!steam || steam->display == display) {
+      return std::nullopt;  // Steam starts with this launch, or already runs here
+    }
+    const auto &mode = _app.vd_steam.empty() ? config::video.virtual_display_steam : _app.vd_steam;
+    if (mode == "desktop") {
+      BOOST_LOG(warning) << "Virtual display: Steam already runs on "sv << steam->display << ", so ["sv << _app.name
+                         << "] opens there, not on "sv << display << " (virtual_display_steam = desktop)"sv;
+      return std::nullopt;
+    }
+    if (mode == "refuse") {
+      return "Steam is open on the host's screen, so the game would start there instead of on this stream. Close Steam on the host and try again."s;
+    }
+    if (steam->game_running) {
+      return "A Steam game is running on the host's screen. Close it first: Nova moves Steam to this stream only when no Steam game is running."s;
+    }
+    BOOST_LOG(info) << "Virtual display: Steam runs on "sv << steam->display << "; closing it so ["sv << _app.name << "] starts it on "sv << display
+                    << " (it starts on the desktop again after the stream; virtual_display_steam = restart)"sv;
+    std::error_code ec;
+    const auto env = desktop_env();
+    const auto command = steam_cmd + " -shutdown";
+    auto child = platf::run_command(false, true, command, find_working_directory(command, env), env, nullptr, ec, nullptr);
+    if (ec) {
+      return "Couldn't close Steam on the host's screen (" + ec.message() + "). Close it on the host and try again.";
+    }
+    child.detach();
+    if (!vd_app_launch::wait_exited("/proc", steam->pid, 30s)) {
+      return "Steam on the host's screen didn't close within 30 seconds. Close it on the host and try again."s;
+    }
+    _steam_moved = steam_cmd;
+    return std::nullopt;
+  }
+
   const std::string &proc_t::last_error() const {
     return _last_error;
   }
@@ -560,9 +631,35 @@ namespace proc {
     _detached = false;
     _linger.reset();
     _linger_checked = {};
+    // Nova: Steam was moved to the virtual display for this app. Close it there before the app's
+    // processes are killed, and start it on the desktop again, where the user had it.
+    const auto steam_cmd = std::exchange(_steam_moved, {});
+    auto steam_env = steam_cmd.empty() ? boost::process::v1::environment {} : desktop_env();
+    if (!steam_cmd.empty()) {
+      const auto steam = vd_app_launch::find_steam("/proc");
+      if (steam && steam->display != steam_env["DISPLAY"].to_string()) {
+        const auto command = steam_cmd + " -shutdown";
+        auto child = platf::run_command(false, true, command, find_working_directory(command, steam_env), steam_env, nullptr, ec, nullptr);
+        if (!ec) {
+          child.detach();
+          vd_app_launch::wait_exited("/proc", steam->pid, 30s);
+        }
+      }
+    }
     terminate_process_group(_process, _process_group, _app.exit_timeout);
     _process = boost::process::v1::child();
     _process_group = boost::process::v1::group();
+    if (!steam_cmd.empty()) {
+      // ponytail: its own scope so restarting Nova's service doesn't take the desktop's Steam with it; plain start without systemd-run.
+      const auto command = (boost::process::v1::search_path("systemd-run").empty() ? ""s : "systemd-run --user --scope --quiet --collect "s) + steam_cmd + " -silent";
+      BOOST_LOG(info) << "Starting Steam on the desktop again: ["sv << command << ']';
+      auto child = platf::run_command(false, true, command, find_working_directory(steam_cmd, steam_env), steam_env, nullptr, ec, nullptr);
+      if (ec) {
+        BOOST_LOG(warning) << "Couldn't start Steam on the desktop again: "sv << ec.message();
+      } else {
+        child.detach();
+      }
+    }
 
     for (; _app_prep_it != _app_prep_begin; --_app_prep_it) {
       auto &cmd = *(_app_prep_it - 1);
@@ -1050,6 +1147,10 @@ namespace proc {
         }
         ctx.steam_appid = steam_appid.value_or(0);
         ctx.vd_share_profile = app_node.get<bool>("nova-vd-share-profile"s, false);
+        ctx.vd_steam = app_node.get<std::string>("nova-vd-steam"s, "");
+        if (ctx.vd_steam != "restart" && ctx.vd_steam != "refuse" && ctx.vd_steam != "desktop") {
+          ctx.vd_steam.clear();
+        }
         // The launcher kind and performance profile come from the same rules the Nova API uses.
         {
           nlohmann::json view = nlohmann::json::object();

@@ -50,6 +50,7 @@
   #include <chrono>
   #include <csignal>
   #include <cstddef>
+  #include <cstdlib>
   #include <filesystem>
   #include <format>
   #include <functional>
@@ -78,6 +79,7 @@
   #include "process.h"
   #include "src/entry_handler.h"
   #include "system_tray.h"
+  #include "vd_app_launch.h"
   #ifdef _WIN32
     #include "platform/windows/utf_utils.h"
   #endif
@@ -749,6 +751,23 @@ namespace system_tray {
   #endif
 
     resolve_tray_icon_paths();
+
+  #ifdef __linux__
+    // Nova: Qt warns "Session DBus not running" when the bus address it inherits names a bus that
+    // is gone (for example a virtual display session's private bus). Use the user's bus, or none:
+    // without an address Qt quietly does without.
+    if (const char *bus = std::getenv("DBUS_SESSION_BUS_ADDRESS"); bus && *bus && !vd_app_launch::bus_reachable(bus)) {
+      const char *runtime = std::getenv("XDG_RUNTIME_DIR");
+      const auto user_bus = runtime && *runtime ? "unix:path="s + runtime + "/bus" : ""s;
+      const bool use_user_bus = vd_app_launch::bus_reachable(user_bus);
+      BOOST_LOG(info) << "System tray: the session bus ["sv << bus << "] is gone; "sv << (use_user_bus ? "using " + user_bus : "running without one"s);
+      if (use_user_bus) {
+        setenv("DBUS_SESSION_BUS_ADDRESS", user_bus.c_str(), 1);
+      } else {
+        unsetenv("DBUS_SESSION_BUS_ADDRESS");
+      }
+    }
+  #endif
 
     tray_set_log_callback(qt_log_to_boost);
 

@@ -798,6 +798,7 @@ namespace config {
     "headless_x",  // virtual_display (Nova)
     "openbox",  // virtual_display_wm (Nova)
     "desktop",  // virtual_display_session (Nova)
+    "restart",  // virtual_display_steam (Nova)
     30,  // virtual_display_linger (Nova): seconds
     0,  // virtual_display_fps_cap (Nova): the client's frame rate
     {},  // encoder
@@ -1782,6 +1783,7 @@ namespace config {
     string_restricted_f(vars, "virtual_display", video.virtual_display, {"headless_x"sv, "off"sv});
     string_f(vars, "virtual_display_wm", video.virtual_display_wm);
     string_restricted_f(vars, "virtual_display_session", video.virtual_display_session, {"desktop"sv, "bare"sv});
+    string_restricted_f(vars, "virtual_display_steam", video.virtual_display_steam, {"restart"sv, "refuse"sv, "desktop"sv});
     int_between_f(vars, "virtual_display_linger", video.virtual_display_linger, {0, 3600});
     int_between_f(vars, "virtual_display_fps_cap", video.virtual_display_fps_cap, {-1, 1000});
     string_f(vars, "encoder", video.encoder);
