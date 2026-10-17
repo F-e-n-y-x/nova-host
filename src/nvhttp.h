@@ -227,19 +227,17 @@ namespace nvhttp {
   std::string normalize_pairing_form(std::string_view form);
 
   /**
-   * @brief Suggest a paired-device name in the form "{App} from {Owner}'s {Device}".
+   * @brief Suggest a paired-device name in the form "{App} from {Device}".
    *
-   * A device name that already has a possessive owner ("Ayush's S25 Ultra") is kept as is;
-   * otherwise @p owner (the Web UI username, capitalised) is added. A device name that already
-   * starts with the app name is returned unchanged. The result is at most
-   * @ref MAX_SUGGESTED_PAIRING_NAME_CHARS code points.
+   * Built only from what the device reported: the web UI login says nothing about who owns the
+   * device. A device name that already starts with the app name is returned unchanged. The result
+   * is at most @ref MAX_SUGGESTED_PAIRING_NAME_CHARS code points.
    *
    * @param app Client app name.
    * @param device_name Cleaned device name, possibly empty.
-   * @param owner Owner name (usually the Web UI username), possibly empty.
    * @return Suggested name, never empty.
    */
-  std::string suggest_pairing_name(std::string_view app, std::string_view device_name, std::string_view owner);
+  std::string suggest_pairing_name(std::string_view app, std::string_view device_name);
 
   /**
    * @brief JSON answer of GET /display-scale (sent with HTTP 200; `status_code` carries the result).
@@ -257,7 +255,7 @@ namespace nvhttp {
    */
   enum class pair_session_insert_e {
     ADDED,  ///< The session was inserted successfully.
-    ALREADY_EXISTS,  ///< A session with the same client unique ID is already active.
+    ALREADY_EXISTS,  ///< Another address already has an active session with this client unique ID.
     FULL  ///< The bounded session store has reached its limit.
   };
 
@@ -287,6 +285,10 @@ namespace nvhttp {
 
   /**
    * @brief Insert a newly created pairing session into bounded pending storage.
+   *
+   * A request from the same address with the same unique ID, certificate or device name is the
+   * same device starting over, so it replaces that device's older request (whose waiting client
+   * gets a 409 answer). Requests from other addresses never replace each other.
    *
    * @param sess Pairing session to insert.
    * @param pairing_id Receives the unguessable approval identifier on success.

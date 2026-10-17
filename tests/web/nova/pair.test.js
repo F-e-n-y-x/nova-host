@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 
 import PairForm from '../../../src_assets/common/assets/web/nova/pair/PairForm.vue'
+import PairSteps from '../../../src_assets/common/assets/web/nova/pair/PairSteps.vue'
 import { mountNova } from './helpers.js'
 
 const REQUEST = { id: '0123456789abcdef0123456789abcdef', name: 'Pixel 9 Pro', address: '192.168.1.20' }
@@ -143,6 +144,59 @@ describe('PairForm', () => {
     }
     expect(wrapper.text()).toContain('A device wants to pair')
     expect(wrapper.find('input[autocomplete="off"]').element.value).toBe('Nebula from Ayush\'s S25 Ultra')
+    wrapper.unmount()
+  })
+
+  it('focuses the PIN boxes when a request arrives, so typing the PIN just works', async () => {
+    const wrapper = mountNova(PairForm, { props: { requests: [], loaded: true } })
+    await flushPromises()
+    await wrapper.setProps({ requests: [REQUEST] })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.find('input[inputmode="numeric"]').element)
+    wrapper.unmount()
+  })
+
+  it('does not take focus from the name field while the user types', async () => {
+    const wrapper = mountNova(PairForm, { props: { requests: [REQUEST], loaded: true } })
+    await flushPromises()
+    const name = wrapper.find('input[autocomplete="off"]').element
+    name.focus()
+    await wrapper.setProps({ requests: [{ ...REQUEST, id: 'b'.repeat(32) }] })
+    await flushPromises()
+    expect(document.activeElement).toBe(name)
+    wrapper.unmount()
+  })
+
+  it('pre-selects the newest of several requests so Pair is never stuck disabled', async () => {
+    const older = { id: 'a'.repeat(32), name: 'Pixel 8', address: '192.168.1.20' }
+    const newer = { id: 'c'.repeat(32), name: 'Pixel 8', address: '192.168.1.20' }
+    const wrapper = mountNova(PairForm, { props: { requests: [older, newer], loaded: true } })
+    await flushPromises()
+    expect(wrapper.find('select').element.value).toBe(newer.id)
+    expect(wrapper.find('button[type="submit"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+})
+
+describe('PairSteps', () => {
+  it('offers the PC\'s LAN and Tailscale addresses, not the browser\'s address', () => {
+    const addresses = [{ address: '192.168.10.10', kind: 'lan' }, { address: '100.101.102.103', kind: 'tailscale' }]
+    const wrapper = mountNova(PairSteps, { props: { hostName: 'atom', addresses } })
+    const text = wrapper.text()
+    expect(text).toContain('192.168.10.10')
+    expect(text).toContain('100.101.102.103')
+    expect(text).toContain('Tailscale')
+    expect(text).not.toContain(window.location.hostname)
+    expect(text).toMatch(/Don’t see atom\?/)
+    wrapper.unmount()
+  })
+
+  it('reads well without a host name and says what access a paired device gets', () => {
+    const wrapper = mountNova(PairSteps, { props: { addresses: [{ address: '192.168.10.10', kind: 'lan' }] } })
+    const foot = wrapper.find('.nv-how__foot').text()
+    expect(foot).not.toMatch(/^this PC/)
+    expect(wrapper.text()).toContain('Standard access')
+    expect(wrapper.text()).not.toContain('full access')
     wrapper.unmount()
   })
 })

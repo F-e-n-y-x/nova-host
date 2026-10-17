@@ -81,6 +81,34 @@ TEST(HostInfoHealthTests, SoftwareEncoderWarns) {
   EXPECT_EQ(check->fix_kind, host_info::fix_kind_e::setting);
 }
 
+TEST(HostInfoHealthTests, ChosenSoftwareEncoderIsNotAProblem) {
+  auto probes = healthy();
+  probes.encoder_name = "software";
+  probes.encoder_setting = "software";
+  const auto checks = host_info::evaluate_health(probes);
+  const auto *check = find(checks, "encoder");
+  ASSERT_NE(check, nullptr);
+  EXPECT_EQ(check->status, host_info::health_status_e::ok);
+  EXPECT_EQ(check->detail.find("passed the startup test"), std::string::npos) << check->detail;
+  EXPECT_NE(check->detail.find("You chose"), std::string::npos) << check->detail;
+}
+
+TEST(HostInfoHealthTests, PrivateFilesNameEveryFileWithoutZeroMore) {
+  auto probes = healthy();
+  probes.exposed_files = {"apps.json"};
+  auto checks = host_info::evaluate_health(probes);
+  const auto *one = find(checks, "private-files");
+  ASSERT_NE(one, nullptr);
+  EXPECT_EQ(one->detail.find("0 more"), std::string::npos) << one->detail;
+  EXPECT_NE(one->detail.find("apps.json"), std::string::npos);
+
+  probes.exposed_files = {"apps.json", "nova-host.conf", "credentials"};
+  checks = host_info::evaluate_health(probes);
+  const auto *three = find(checks, "private-files");
+  ASSERT_NE(three, nullptr);
+  EXPECT_NE(three->detail.find("2 more"), std::string::npos) << three->detail;
+}
+
 TEST(HostInfoHealthTests, NoEncoderIsAnError) {
   auto probes = healthy();
   probes.encoder_probed = false;
@@ -261,12 +289,32 @@ TEST(HostInfoJsonTests, AudioSinksMarkVirtualAndConfigured) {
 
 TEST(HostInfoJsonTests, HostInfoHasContract) {
   const auto json = host_info::host_info_json();
-  for (const auto *key : {"name", "version", "platform", "os_pretty", "kernel", "desktop_session", "gpu", "encoders", "capture", "uptime_s"}) {
+  for (const auto *key : {"name", "version", "platform", "os_pretty", "kernel", "desktop_session", "gpu", "encoders", "capture", "uptime_s", "addresses"}) {
     EXPECT_TRUE(json.contains(key)) << key;
   }
   EXPECT_TRUE(json["gpu"].is_array());
   EXPECT_TRUE(json["encoders"]["codecs"].is_array());
   EXPECT_TRUE(json["capture"].contains("zero_copy"));
+}
+
+TEST(HostInfoJsonTests, PairAddressesListLanThenTailscale) {
+  const auto json = host_info::pair_addresses_json({
+    {"lo", "127.0.0.1"},
+    {"tailscale0", "100.101.102.103"},
+    {"docker0", "172.17.0.1"},
+    {"enp7s0", "192.168.10.10"},
+    {"enp7s0", "169.254.3.4"},
+    {"enp7s0", "fe80::1"},
+    {"wlan0", "10.0.0.5"},
+    {"enp7s0", "203.0.113.9"},
+  });
+  ASSERT_TRUE(json.is_array());
+  ASSERT_EQ(json.size(), 3u) << json.dump();
+  EXPECT_EQ(json[0]["address"], "192.168.10.10");
+  EXPECT_EQ(json[0]["kind"], "lan");
+  EXPECT_EQ(json[1]["address"], "10.0.0.5");
+  EXPECT_EQ(json[2]["address"], "100.101.102.103");
+  EXPECT_EQ(json[2]["kind"], "tailscale");
 }
 
 TEST(HostInfoPreviewTests, DownscaleKeepsAspectAndAverages) {

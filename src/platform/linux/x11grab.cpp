@@ -543,7 +543,8 @@ namespace platf {
         offset_x = crt_info->x;
         offset_y = crt_info->y;
       } else {
-        BOOST_LOG(warning) << "Couldn't get info for requested display ["sv << display_name << "], defaulting to recording entire virtual desktop"sv;
+        // No display configured is the normal case (the whole desktop), not something to warn about.
+        BOOST_LOG(display_name.empty() ? debug : warning) << "Couldn't get info for requested display ["sv << display_name << "], defaulting to recording entire virtual desktop"sv;
         width = xattr.width;
         height = xattr.height;
       }

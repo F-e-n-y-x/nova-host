@@ -3,6 +3,7 @@
  * @brief Definitions for audio control on Linux.
  */
 // standard includes
+#include <atomic>
 #include <bitset>
 #include <sstream>
 #include <thread>
@@ -343,10 +344,13 @@ namespace platf {
         pa_context_set_state_callback(ctx.get(), ctx_state_cb, events_cb.get());
 
         auto status = pa_context_connect(ctx.get(), nullptr, PA_CONTEXT_NOFLAGS, nullptr);
+        // The web UI's health check and sink list connect too: report a failure once, not on every page load.
+        static std::atomic_bool connect_failed {false};
         if (status) {
-          BOOST_LOG(error) << "Couldn't connect to pulseaudio: "sv << pa_strerror(status);
+          BOOST_LOG(connect_failed.exchange(true) ? debug : error) << "Couldn't connect to pulseaudio: "sv << pa_strerror(status);
           return -1;
         }
+        connect_failed = false;
 
         worker = std::jthread {
           [](loop_t::pointer loop) {

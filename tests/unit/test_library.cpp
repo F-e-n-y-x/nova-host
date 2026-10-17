@@ -594,6 +594,9 @@ TEST(LibraryCore, ScanAndImportJobsEndToEndOffline) {
   EXPECT_EQ(imported["result"]["imported"].size(), 1u);
   EXPECT_EQ(imported["result"]["failed"].size(), 1u);
 
+  // apps.json holds host commands: rewriting it must keep it owner-only.
+  EXPECT_EQ(fs::status(settings.apps_file).permissions() & (fs::perms::group_all | fs::perms::others_all), fs::perms::none);
+
   std::ifstream in(settings.apps_file);
   const auto tree = nlohmann::json::parse(in);
   ASSERT_EQ(tree["apps"].size(), 1u);

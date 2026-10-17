@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // lib includes
@@ -58,6 +59,7 @@ namespace host_info {
   struct health_probes_t {
     bool encoder_probed = false;  ///< Whether an encoder has been selected.
     std::string encoder_name;  ///< Chosen encoder family, e.g. `nvenc` or `software`.
+    std::string encoder_setting;  ///< The `encoder` setting; empty means pick automatically.
     std::string capture_method;  ///< Capture backend, e.g. `nvfbc`.
     std::optional<bool> zero_copy;  ///< Whether frames stay on the GPU; unknown when empty.
     std::string window_system;  ///< `x11`, `wayland`, `windows`, `macos` or `none`.
@@ -82,7 +84,7 @@ namespace host_info {
     std::optional<bool> wol_enabled;  ///< Magic-packet wake is enabled; empty when unknown.
     bool pcsleep_enabled = false;  ///< `pcsleep_enabled` setting.
     std::string can_suspend;  ///< logind CanSuspend: yes, challenge, no, na or unknown; empty when not checked.
-    std::vector<std::string> exposed_files;  ///< Private files or folders readable by other users.
+    std::vector<std::string> exposed_files;  ///< Private files or folders still readable by other users after Nova tried to tighten them.
   };
 
   /**
@@ -114,6 +116,16 @@ namespace host_info {
    * @return Host facts.
    */
   nlohmann::json host_info_json();
+
+  /**
+   * @brief Addresses a device can type in to add this host by hand: private LAN IPv4 addresses
+   *        first, then Tailscale ones. Loopback, link-local, public and container-bridge
+   *        (docker, veth, virbr, …) addresses are left out.
+   *
+   * @param interfaces (interface name, IP address) pairs, e.g. from getifaddrs().
+   * @return JSON array of `{address, kind: lan|tailscale}`.
+   */
+  nlohmann::json pair_addresses_json(const std::vector<std::pair<std::string, std::string>> &interfaces);
 
   /**
    * @brief Build the `/api/displays` document.

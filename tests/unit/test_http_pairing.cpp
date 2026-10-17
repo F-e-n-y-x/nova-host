@@ -693,6 +693,39 @@ TEST_F(PairingSessionRegistryTest, DuplicateUniqueIdIsRejectedWithoutReplacingOr
   EXPECT_EQ(pending.front().name, "Original");
 }
 
+TEST_F(PairingSessionRegistryTest, RetryFromTheSameDeviceReplacesItsOldRequest) {
+  // Same address and uniqueid: the client started over (Moonlight reuses its uniqueid).
+  std::string old_id;
+  ASSERT_EQ(insert_pair_session(pending_session("phone", "Pixel 8", "192.0.2.10"), old_id), pair_session_insert_e::ADDED);
+  std::string retry_id;
+  ASSERT_EQ(insert_pair_session(pending_session("phone", "Pixel 8", "192.0.2.10"), retry_id), pair_session_insert_e::ADDED);
+  EXPECT_NE(retry_id, old_id);
+
+  // Same address and name with a fresh uniqueid (a reinstalled client): also a retry.
+  std::string reinstall_id;
+  ASSERT_EQ(insert_pair_session(pending_session("phone-2", "Pixel 8", "192.0.2.10"), reinstall_id), pair_session_insert_e::ADDED);
+
+  // Same address, same certificate, new name and uniqueid: the same client again.
+  auto renamed = pending_session("phone-3", "Renamed phone", "192.0.2.10");
+  renamed.client.cert = "same-cert";
+  std::string renamed_id;
+  ASSERT_EQ(insert_pair_session(std::move(renamed), renamed_id), pair_session_insert_e::ADDED);
+  auto again = pending_session("phone-4", "Other name", "192.0.2.10");
+  again.client.cert = "same-cert";
+  std::string again_id;
+  ASSERT_EQ(insert_pair_session(std::move(again), again_id), pair_session_insert_e::ADDED);
+
+  // A different device on the same address stays.
+  std::string other_id;
+  ASSERT_EQ(insert_pair_session(pending_session("tablet", "Galaxy Tab", "192.0.2.10"), other_id), pair_session_insert_e::ADDED);
+
+  const auto pending = get_pending_pairings();
+  ASSERT_EQ(pending.size(), 2);
+  EXPECT_EQ(pending[0].id, again_id);
+  EXPECT_EQ(pending[1].id, other_id);
+  EXPECT_FALSE(pin(old_id, "1234", "Pixel 8"));
+}
+
 TEST_F(PairingSessionRegistryTest, PendingSessionStorageIsBounded) {
   for (std::size_t index = 0; index < MAX_PENDING_PAIRING_SESSIONS; ++index) {
     std::string pairing_id;
@@ -785,46 +818,42 @@ TEST_F(PairingSessionRegistryTest, ConcurrentInsertionAndCancellationLeaveConsis
 }
 
 TEST(PairingNameTest, OwnerInDeviceNameIsKept) {
-  EXPECT_EQ(suggest_pairing_name("Nebula", "Ayush's S25 Ultra", "ayush"), "Nebula from Ayush's S25 Ultra");
-  EXPECT_EQ(suggest_pairing_name("Nebula", "Ayush\xE2\x80\x99s S25 Ultra", "admin"), "Nebula from Ayush\xE2\x80\x99s S25 Ultra");
-  EXPECT_EQ(suggest_pairing_name("Moonlight", "James' TV", "ayush"), "Moonlight from James' TV");
+  EXPECT_EQ(suggest_pairing_name("Nebula", "Ayush's S25 Ultra"), "Nebula from Ayush's S25 Ultra");
+  EXPECT_EQ(suggest_pairing_name("Nebula", "Ayush\xE2\x80\x99s S25 Ultra"), "Nebula from Ayush\xE2\x80\x99s S25 Ultra");
+  EXPECT_EQ(suggest_pairing_name("Moonlight", "James' TV"), "Moonlight from James' TV");
 }
 
-TEST(PairingNameTest, OwnerIsAddedWhenMissing) {
-  EXPECT_EQ(suggest_pairing_name("Nebula", "Galaxy S25 Ultra", "ayush"), "Nebula from Ayush's Galaxy S25 Ultra");
-  EXPECT_EQ(suggest_pairing_name("Nebula", "Galaxy S25 Ultra", ""), "Nebula from Galaxy S25 Ultra");
-  EXPECT_EQ(suggest_pairing_name("Moonlight", "", "ayush"), "Moonlight from Ayush's device");
-  EXPECT_EQ(suggest_pairing_name("Moonlight", "", ""), "Moonlight");
-  EXPECT_EQ(suggest_pairing_name("", "Pixel 9", ""), "Moonlight from Pixel 9");
-  // A leading apostrophe or a lone "'s" isn't an owner.
-  EXPECT_EQ(suggest_pairing_name("Nebula", "'s tablet", "ayush"), "Nebula from Ayush's 's tablet");
+TEST(PairingNameTest, UsesOnlyWhatTheDeviceReported) {
+  // The web UI login ("admin") says nothing about who owns the device, so it is never added.
+  EXPECT_EQ(suggest_pairing_name("Nebula", "Pixel 8"), "Nebula from Pixel 8");
+  EXPECT_EQ(suggest_pairing_name("Nebula", "Galaxy S25 Ultra"), "Nebula from Galaxy S25 Ultra");
+  EXPECT_EQ(suggest_pairing_name("Moonlight", ""), "Moonlight");
+  EXPECT_EQ(suggest_pairing_name("", "Pixel 9"), "Moonlight from Pixel 9");
 }
 
 TEST(PairingNameTest, ClientThatNamedItselfIsKept) {
-  EXPECT_EQ(suggest_pairing_name("Nebula", "Nebula from Den TV", "ayush"), "Nebula from Den TV");
-  EXPECT_EQ(suggest_pairing_name("Nebula", "nebula", "ayush"), "nebula");
-  EXPECT_EQ(suggest_pairing_name("Nebula", "Nebulae Pad", "ayush"), "Nebula from Ayush's Nebulae Pad");
+  EXPECT_EQ(suggest_pairing_name("Nebula", "Nebula from Den TV"), "Nebula from Den TV");
+  EXPECT_EQ(suggest_pairing_name("Nebula", "nebula"), "nebula");
+  EXPECT_EQ(suggest_pairing_name("Nebula", "Nebulae Pad"), "Nebula from Nebulae Pad");
 }
 
 TEST(PairingNameTest, NamesAreTrimmedAndCut) {
-  EXPECT_EQ(suggest_pairing_name(" Nebula ", "  Galaxy \t S25\nUltra  ", "  ayush "), "Nebula from Ayush's Galaxy S25 Ultra");
-  const auto name = suggest_pairing_name("Nebula", std::string(200, 'x'), "ayush");
+  EXPECT_EQ(suggest_pairing_name(" Nebula ", "  Galaxy \t S25\nUltra  "), "Nebula from Galaxy S25 Ultra");
+  const auto name = suggest_pairing_name("Nebula", std::string(200, 'x'));
   EXPECT_EQ(name.size(), MAX_SUGGESTED_PAIRING_NAME_CHARS);
-  EXPECT_TRUE(name.starts_with("Nebula from Ayush's xxx"));
+  EXPECT_TRUE(name.starts_with("Nebula from xxx"));
   // A cut that lands on a space doesn't leave it dangling.
-  const auto spaced = suggest_pairing_name("Nebula", std::string(43, 'x') + " yyyy", "ayush");
+  const auto spaced = suggest_pairing_name("Nebula", std::string(MAX_SUGGESTED_PAIRING_NAME_CHARS - 13, 'x') + " yyyy");
   EXPECT_NE(spaced.back(), ' ');
 }
 
 TEST(PairingNameTest, UnicodeAndEmojiSurviveCuts) {
-  EXPECT_EQ(suggest_pairing_name("Nebula", "Zoë's 📱 Phone", "ayush"), "Nebula from Zoë's 📱 Phone");
-  // Owner names that don't start with an ASCII letter are left as they are.
-  EXPECT_EQ(suggest_pairing_name("Nebula", "Tablet", "élodie"), "Nebula from élodie's Tablet");
+  EXPECT_EQ(suggest_pairing_name("Nebula", "Zoë's 📱 Phone"), "Nebula from Zoë's 📱 Phone");
   std::string emoji;
   for (int i = 0; i < 80; ++i) {
     emoji += "\xF0\x9F\x8E\xAE";  // U+1F3AE, 4 bytes
   }
-  const auto name = suggest_pairing_name("Nebula", emoji, "");
+  const auto name = suggest_pairing_name("Nebula", emoji);
   EXPECT_LE(name.size(), MAX_PAIRING_CLIENT_NAME_SIZE);
   EXPECT_EQ(name.size() % 4, std::string("Nebula from ").size() % 4);  // no split code point
   EXPECT_EQ(clean_pairing_label("\xF0\x9F\x8E\xAE\xF0\x9F\x8E\xAE", 6), "\xF0\x9F\x8E\xAE");
