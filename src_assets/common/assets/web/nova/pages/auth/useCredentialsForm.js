@@ -8,7 +8,7 @@ import { apiFetch } from '../../../fetch_utils'
 import { setCsrfToken } from '../../auth'
 
 /** Minimum length for a new web UI password. */
-export const MIN_PASSWORD_LENGTH = 4
+export const MIN_PASSWORD_LENGTH = 8
 
 /** serverError value when the host failed without saying why. */
 export const GENERIC_ERROR = 'generic'
