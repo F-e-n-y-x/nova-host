@@ -164,16 +164,24 @@ TEST(VdAppLaunch, SessionEnvironmentComesFromTheSessionsFile) {
   fs::create_directories(dir);
   EXPECT_TRUE(vd_app_launch::session_env("", 0ms).empty()) << "no desktop session: nothing to join";
   EXPECT_TRUE(vd_app_launch::session_env(dir.string(), 100ms).empty()) << "the file never came";
-  std::ofstream {dir / "app-env.json"} << R"({"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-x,guid=1", "DCONF_PROFILE": "/s/dconf-profile",
+  const auto bus = "unix:path=" + (dir / "bus").string() + ",guid=1";
+  std::ofstream {dir / "bus"};  // stands in for the session's socket
+  std::ofstream {dir / "app-env.json"} << R"({"DBUS_SESSION_BUS_ADDRESS": ")" << bus << R"(", "DCONF_PROFILE": "/s/dconf-profile",
     "GIO_USE_VFS": "local", "PATH": "/evil", "LD_PRELOAD": "/evil.so"})";
   const auto env = vd_app_launch::session_env(dir.string(), 0ms);
   ASSERT_EQ(env.size(), 3u) << "only the session's own variables are taken";
-  EXPECT_EQ(env[0], (std::pair<std::string, std::string> {"DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/dbus-x,guid=1"}));
+  EXPECT_EQ(env[0], (std::pair<std::string, std::string> {"DBUS_SESSION_BUS_ADDRESS", bus}));
   EXPECT_EQ(env[1].first, "DCONF_PROFILE");
   EXPECT_EQ(env[2].first, "GIO_USE_VFS");
   // Without a bus address the rest would only half-isolate the app.
   std::ofstream {dir / "app-env.json", std::ios::trunc} << R"({"DCONF_PROFILE": "/s/dconf-profile"})";
   EXPECT_TRUE(vd_app_launch::session_env(dir.string(), 0ms).empty());
+  // The session ended after publishing its bus: the socket is gone, so don't hand it out.
+  fs::remove(dir / "bus");
+  std::ofstream {dir / "app-env.json", std::ios::trunc} << R"({"DBUS_SESSION_BUS_ADDRESS": ")" << bus << R"("})";
+  EXPECT_TRUE(vd_app_launch::session_env(dir.string(), 0ms).empty());
+  std::ofstream {dir / "app-env.json", std::ios::trunc} << R"({"DBUS_SESSION_BUS_ADDRESS": "unix:abstract=/tmp/dbus-y"})";
+  EXPECT_EQ(vd_app_launch::session_env(dir.string(), 0ms).size(), 1u) << "abstract sockets can't be checked on disk";
   std::ofstream {dir / "app-env.json", std::ios::trunc} << "not json";
   EXPECT_TRUE(vd_app_launch::session_env(dir.string(), 0ms).empty());
   fs::remove_all(dir);

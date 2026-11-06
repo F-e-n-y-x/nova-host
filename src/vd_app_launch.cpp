@@ -384,9 +384,19 @@ namespace vd_app_launch {
     } catch (const std::exception &) {
       return {};
     }
-    // Without the bus the other variables would only half-isolate the app.
-    const bool has_bus = std::ranges::any_of(env, [](const auto &kv) {
-      return kv.first == "DBUS_SESSION_BUS_ADDRESS";
+    // Without the bus the other variables would only half-isolate the app. A bus whose socket is
+    // gone (the session ended after publishing it) is worse than none: sandboxed launchers such as
+    // Proton's bwrap refuse to start when the socket path is missing.
+    const bool has_bus = std::ranges::any_of(env, [&ec](const auto &kv) {
+      if (kv.first != "DBUS_SESSION_BUS_ADDRESS") {
+        return false;
+      }
+      constexpr std::string_view prefix = "unix:path=";
+      if (!kv.second.starts_with(prefix)) {
+        return true;  // abstract or tcp: nothing on disk to check
+      }
+      const auto path = kv.second.substr(prefix.size(), kv.second.find(',') - prefix.size());
+      return fs::exists(path, ec);
     });
     return has_bus ? env : env_list_t {};
   }
