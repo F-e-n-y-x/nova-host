@@ -93,6 +93,8 @@ if(${SUNSHINE_BUILD_APPIMAGE} OR ${SUNSHINE_BUILD_FLATPAK})
             DESTINATION "${SUNSHINE_ASSETS_DIR}/udev/rules.d")
     install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/61-nova-host-vd-seat.rules"
             DESTINATION "${SUNSHINE_ASSETS_DIR}/udev/rules.d")
+    install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/81-nova-host-wol.rules"
+            DESTINATION "${SUNSHINE_ASSETS_DIR}/udev/rules.d")
     install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/60-sunshine.conf"
             DESTINATION "${SUNSHINE_ASSETS_DIR}/modules-load.d")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/app-${PROJECT_FQDN}.service"
@@ -105,6 +107,8 @@ elseif(${SUNSHINE_BUILD_HOMEBREW})
     install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/60-nova-host-input.rules"
             DESTINATION "${CMAKE_INSTALL_LIBDIR}/udev/rules.d")
     install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/61-nova-host-vd-seat.rules"
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/udev/rules.d")
+    install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/81-nova-host-wol.rules"
             DESTINATION "${CMAKE_INSTALL_LIBDIR}/udev/rules.d")
     install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/60-sunshine.conf"
             DESTINATION "${CMAKE_INSTALL_LIBDIR}/modules-load.d")
@@ -129,6 +133,8 @@ else()
     install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/60-nova-host-input.rules"
             DESTINATION "${SUNSHINE_UDEV_RULES_INSTALL_DIR}")
     install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/61-nova-host-vd-seat.rules"
+            DESTINATION "${SUNSHINE_UDEV_RULES_INSTALL_DIR}")
+    install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/81-nova-host-wol.rules"
             DESTINATION "${SUNSHINE_UDEV_RULES_INSTALL_DIR}")
     if(SYSTEMD_FOUND)
         install(FILES "${CMAKE_CURRENT_BINARY_DIR}/app-${PROJECT_FQDN}.service"
@@ -213,6 +219,9 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "\
             miniupnpc, \
             openssl | libssl3, \
             acl, \
+            ethtool, \
+            xclip, \
+            wl-clipboard, \
             openbox")
 # The display autopilot's universal VDD fallback needs the evdi DKMS module and
 # userspace library. Suggests, not Recommends: it is the last fallback, and when the
@@ -224,8 +233,9 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "\
 # it degrades (no panel, no icons, a plain background) instead of failing. Openbox is a Depends:
 # without a window manager games on the Virtual display get no focus or fullscreen handling.
 # acl provides setfacl for 61-nova-host-vd-seat.rules (Virtual display mouse and keyboard).
-# ethtool lets the health panel read the Wake-on-LAN state.
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "python3, tint2, x11-xserver-utils, imagemagick, dbus-daemon | dbus-bin | dbus, ethtool")
+# ethtool turns Wake-on-LAN on (81-nova-host-wol.rules, postinst); xclip (X11) and wl-clipboard (Wayland)
+# sync the clipboard. Depends, so both work right after the install.
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "python3, tint2, x11-xserver-utils, imagemagick, dbus-daemon | dbus-bin | dbus")
 set(CPACK_DEBIAN_PACKAGE_SUGGESTS "evdi-dkms, libevdi1, nemo")
 set(CPACK_RPM_PACKAGE_REQUIRES "\
             ${CPACK_RPM_PLATFORM_PACKAGE_REQUIRES} \
@@ -244,6 +254,9 @@ set(CPACK_RPM_PACKAGE_REQUIRES "\
             pulseaudio-libs >= 10.0, \
             which >= 2.21, \
             acl, \
+            ethtool, \
+            xclip, \
+            wl-clipboard, \
             openbox")
 list(APPEND CPACK_FREEBSD_PACKAGE_DEPS
         audio/opus

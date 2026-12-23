@@ -147,6 +147,15 @@ namespace platf::nic {
     return primary_physical_interface(sysfs_net);
   }
 
+  std::optional<bool> wakeup_enabled(const fs::path &sysfs_net, const std::string_view ifname) {
+    std::ifstream file {sysfs_net / std::string {ifname} / "device" / "power" / "wakeup"};
+    std::string state;
+    if (!(file >> state) || (state != "enabled" && state != "disabled")) {
+      return std::nullopt;
+    }
+    return state == "enabled";
+  }
+
   std::optional<wol_state_t> parse_ethtool_wol(const std::string_view output) {
     wol_state_t state;
     bool seen = false;

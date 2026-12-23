@@ -43,6 +43,14 @@ namespace platf::nic {
   std::optional<std::string> mac_of(const std::filesystem::path &sysfs_net, std::string_view ifname);
 
   /**
+   * @brief Whether the kernel lets an interface's device wake the PC; readable without root.
+   * @param sysfs_net The `/sys/class/net` directory.
+   * @param ifname Interface name.
+   * @return The state, or nullopt when the device can't wake the PC or doesn't say.
+   */
+  std::optional<bool> wakeup_enabled(const std::filesystem::path &sysfs_net, std::string_view ifname);
+
+  /**
    * @brief Wake-on-LAN state as reported by `ethtool <iface>`.
    */
   struct wol_state_t {

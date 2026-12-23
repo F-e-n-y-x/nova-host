@@ -1,0 +1,4 @@
+# Wake-on-LAN: let a magic packet from Nebula or Moonlight wake this PC, on every wired network card.
+# Cards forget the setting at each start. Runs after 80-net-setup-link.rules, which names the card.
+# To opt out: sudo ln -s /dev/null /etc/udev/rules.d/81-nova-host-wol.rules
+ACTION=="add", SUBSYSTEM=="net", ATTR{type}=="1", ENV{DEVTYPE}!="?*", SUBSYSTEMS=="pci|usb", RUN+="/usr/sbin/ethtool -s $name wol g"
