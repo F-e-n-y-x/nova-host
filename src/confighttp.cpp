@@ -919,6 +919,10 @@ namespace confighttp {
    * @param request The HTTP request object.
    * @return True when the source may use the web UI.
    */
+  bool may_set_first_password(const std::string &address) {
+    return net::from_address(address) == net::PC;
+  }
+
   bool origin_allowed(const resp_https_t &response, const req_https_t &request) {
     const auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
     if (const auto ip_type = net::from_address(address); ip_type > http::origin_web_ui_allowed) {
@@ -2601,6 +2605,12 @@ namespace confighttp {
     // Before the first account exists there is nothing to authenticate against, but the
     // origin policy still applies: otherwise anyone who can reach the port claims the host.
     if (config::sunshine.username.empty() ? !origin_allowed(response, request) : !authenticate(response, request)) {
+      return;
+    }
+
+    // Whoever sets the first password owns the host, so that takes someone at this PC.
+    if (config::sunshine.username.empty() && !may_set_first_password(net::addr_to_normalized_string(request->remote_endpoint().address()))) {
+      bad_request(response, request, std::format("Set the first password on the PC that runs Nova: open https://localhost:{} there, or run nova-host --creds <username> <password>", net::map_port(PORT_HTTPS)));
       return;
     }
 
