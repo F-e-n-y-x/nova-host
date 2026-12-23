@@ -737,12 +737,13 @@ namespace host_info {
 
   nlohmann::json pair_addresses_json(const std::vector<std::pair<std::string, std::string>> &interfaces) {
     const auto tailscale = boost::asio::ip::make_network_v4("100.64.0.0/10");
+    const auto link_local = boost::asio::ip::make_network_v4("169.254.0.0/16");
     nlohmann::json lan = nlohmann::json::array();
     nlohmann::json tailnet = nlohmann::json::array();
     for (const auto &[name, ip] : interfaces) {
       boost::system::error_code ec;
       const auto address = boost::asio::ip::make_address(ip, ec);
-      if (ec || !address.is_v4() || net::from_address(ip) != net::LAN || address.to_v4().is_link_local()) {
+      if (ec || !address.is_v4() || net::from_address(ip) != net::LAN || link_local.hosts().find(address.to_v4()) != link_local.hosts().end()) {
         continue;
       }
       if (name.starts_with("tailscale") || tailscale.hosts().find(address.to_v4()) != tailscale.hosts().end()) {
