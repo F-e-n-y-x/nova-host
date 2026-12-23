@@ -595,4 +595,10 @@ namespace power_mode {
   void recover_at_startup() {
     instance().recover();
   }
+
+  void shutdown() {
+    // ponytail: a worker apply still queued behind this (stream starting during shutdown) can
+    // re-raise it; the marker file then restores it at the next start.
+    instance().restore();
+  }
 }  // namespace power_mode

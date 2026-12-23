@@ -11,6 +11,10 @@
  * On a virtual display Nova gives browsers and Electron apps a profile of their own (the same one
  * the virtual desktop's own browser uses, so signing in once is enough), and runs apps on the
  * desktop session's private D-Bus. An app opts out with "nova-vd-share-profile": true in apps.json.
+ *
+ * Steam is single-instance per user and has no profile switch: `steam steam://rungameid/N` hands
+ * the game to the Steam already running, on whatever display that one is on. find_steam() spots
+ * that case so Nova can move Steam over first (virtual_display_steam / "nova-vd-steam").
  */
 #pragma once
 
@@ -20,6 +24,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -149,7 +154,55 @@ namespace vd_app_launch {
    *
    * @param session_dir The session's state directory (empty: no session, nothing to read).
    * @param wait How long to wait for the file.
-   * @return The variables (only session_env_keys()), empty when there is no session or no file.
+   * @return The variables (only session_env_keys()), empty when there is no session, no file, or its bus is gone.
    */
   env_list_t session_env(const std::string &session_dir, std::chrono::milliseconds wait);
+
+  /**
+   * @brief Whether a D-Bus address leads to a running bus (connects to its unix socket).
+   *
+   * Qt apps given the address of a bus that is gone warn "Session DBus not running"; with no
+   * address at all they quietly do without. Transports other than unix sockets count as reachable.
+   *
+   * @param address A DBUS_SESSION_BUS_ADDRESS value (`;`-separated alternatives).
+   * @return True when one of its unix sockets accepts a connection; false for an empty address.
+   */
+  bool bus_reachable(std::string_view address);
+
+  /**
+   * @brief The part of a command that runs Steam: `steam` (any path) or `flatpak run com.valvesoftware.Steam`.
+   *
+   * @param cmd The app's command.
+   * @return The command up to and including the Steam program (append " -shutdown" or " -silent"), or empty when it isn't a Steam command.
+   */
+  std::string steam_prefix(const std::string &cmd);
+
+  /**
+   * @brief A Steam client the user already runs.
+   */
+  struct steam_client_t {
+    int pid = 0;  ///< The client's process id.
+    std::string display;  ///< Its DISPLAY (empty when unknown).
+    bool game_running = false;  ///< A game Steam started is running (a `reaper SteamLaunch` process exists).
+  };
+
+  /**
+   * @brief Find the user's running Steam client (a process named `steam`).
+   *
+   * Only processes of the user Nova runs as count.
+   *
+   * @param proc_root The proc filesystem (/proc; tests pass a fake tree).
+   * @return The client, or nullopt when Steam isn't running.
+   */
+  std::optional<steam_client_t> find_steam(const std::filesystem::path &proc_root);
+
+  /**
+   * @brief Wait until a process has exited.
+   *
+   * @param proc_root The proc filesystem.
+   * @param pid The process.
+   * @param wait How long to wait.
+   * @return True when it is gone.
+   */
+  bool wait_exited(const std::filesystem::path &proc_root, int pid, std::chrono::milliseconds wait);
 }  // namespace vd_app_launch

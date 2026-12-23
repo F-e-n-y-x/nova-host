@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -90,6 +91,7 @@ namespace proc {
     std::uint32_t steam_appid = 0;  ///< Matched Steam app id ("nova-steam-appid"), or 0.
     nova_compat::options_t compat;  ///< Windows compatibility options ("nova-compat").
     bool vd_share_profile = false;  ///< Nova: on a virtual display, keep the desktop's browser profile and D-Bus ("nova-vd-share-profile").
+    std::string vd_steam;  ///< Nova: "restart", "refuse" or "desktop" for a Steam already open on another display ("nova-vd-steam"); empty = virtual_display_steam.
     nova_perf::profile_t perf;  ///< Performance profile ("nova-perf", or the legacy "nova-compat" fields).
     nova_perf::launcher_e launcher = nova_perf::launcher_e::command;  ///< How the app starts.
   };
@@ -131,6 +133,30 @@ namespace proc {
     std::atomic<T> value_;
   };
 
+  /**
+   * @brief A recursive mutex that proc_t can still be moved with (a moved-to proc_t gets a fresh one).
+   */
+  struct movable_mutex_t: std::recursive_mutex {
+    movable_mutex_t() = default;
+
+    movable_mutex_t(movable_mutex_t &&) noexcept {
+    }
+
+    movable_mutex_t &operator=(movable_mutex_t &&) noexcept {
+      return *this;
+    }
+  };
+
+  /**
+   * @brief Nova: the controller choice handed to platf::virtualhid::set_app_gamepad() for an app.
+   *
+   * @param setting The app's `nova-perf` gamepad ("" = auto).
+   * @param launcher How the app starts.
+   * @return The setting; else "game" (an Xbox pad) for games Nova starts itself, "" for Steam games
+   *         and the desktop (the client-based choice).
+   */
+  std::string_view app_gamepad_choice(const std::string &setting, nova_perf::launcher_e launcher);
+
   class proc_t {
   public:
     KITTY_DEFAULT_CONSTR_MOVE_THROW(proc_t)
@@ -170,6 +196,16 @@ namespace proc {
      * @return `_app_id` if a process is running, otherwise returns `0`
      */
     int running();
+
+    /**
+     * @brief Nova: end the app when its game has exited and only Wine/Proton helpers keep it alive.
+     *
+     * Reads every process on the machine, so only the app watcher calls it, every few seconds.
+     * running() must stay cheap: the thread that carries a stream's input asks it all the time.
+     *
+     * @return True when the app was ended.
+     */
+    bool end_lingering_game();
 
     ~proc_t();
 
@@ -261,7 +297,9 @@ namespace proc {
      */
     void apply_perf_env();
 
-    int _app_id;
+    /// Nova: one thread at a time starts, checks or ends the app. running() doesn't wait for it.
+    movable_mutex_t _mutex;
+    movable_atomic_t<int> _app_id;
     std::string _last_error;
 
     boost::process::v1::environment _env;
@@ -277,23 +315,33 @@ namespace proc {
     movable_atomic_t<bool> _ending {false};  ///< Nova: terminate() is running.
     movable_atomic_t<bool> _detached {false};  ///< Nova: the command exited at once and the app is treated as detached.
     app_processes::linger_t _linger;  ///< Nova: notices a game that exited while Wine/Proton helpers linger.
-    std::chrono::steady_clock::time_point _linger_checked {};  ///< Nova: last look at the app's processes.
-
-    /**
-     * @brief Nova: whether the app's game has ended although helpers still keep its process alive.
-     *
-     * Looks at /proc at most once a second.
-     *
-     * @return True when only Wine/Proton helpers have remained for a few seconds.
-     */
-    bool game_lingered();
 
     /**
      * @brief Nova: make the app open on the virtual display it is launched on (see vd_app_launch.h):
      * its own browser/Electron profile and the desktop session's private D-Bus, unless the app
      * sets "nova-vd-share-profile".
+     *
+     * @param vd_session_dir The virtual display's desktop session directory (may be empty), or
+     *        nullopt when no virtual display runs.
      */
-    void adapt_for_virtual_display();
+    void adapt_for_virtual_display(const std::optional<std::string> &vd_session_dir);
+
+    /**
+     * @brief Nova: a Steam launch on a virtual display while Steam runs on another display would
+     * open the game there. Close that Steam (virtual_display_steam = restart) so the launch starts
+     * it on the virtual display, or refuse the launch, or leave it be.
+     *
+     * @return Why the launch is refused, or nullopt to go ahead.
+     */
+    std::optional<std::string> move_steam_to_virtual_display();
+
+    /**
+     * @brief Nova: the environment of an app launched on the desktop (the virtual-display variables put back).
+     * @return The environment.
+     */
+    boost::process::v1::environment desktop_env();
+
+    std::string _steam_moved;  ///< Nova: the Steam command (steam_prefix()) moved to the virtual display, to start on the desktop again afterwards; empty when none.
 
     // If no command associated with _app_id, yet it's still running
     bool placebo {};

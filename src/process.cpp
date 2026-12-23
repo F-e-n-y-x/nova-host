@@ -32,6 +32,7 @@
 #include "nova_compat.h"
 #include "nova_perf.h"
 #include "platform/common.h"
+#include "platform/virtualhid_input.h"
 #include "power_mode.h"
 #include "process.h"
 #include "system_tray.h"
@@ -73,6 +74,24 @@ namespace proc {
     return std::make_unique<deinit_t>();
   }
 
+  /**
+   * @brief Let go of a child without leaving a zombie: a thread waits for it.
+   *
+   * Nova reaps only the children it started; a catch-all waitpid(-1) stole the exit codes its
+   * helpers (clipboard tools, xrandr, prep commands) wait for.
+   *
+   * @param child The child to let go of.
+   */
+  void reap_in_background(boost::process::v1::child &&child) {
+    if (!child.valid()) {
+      return;
+    }
+    std::thread([child = std::move(child)]() mutable {
+      std::error_code ec;
+      child.wait(ec);
+    }).detach();
+  }
+
   void terminate_process_group(boost::process::v1::child &proc, boost::process::v1::group &group, std::chrono::seconds exit_timeout) {
     if (group.valid() && platf::process_group_running((std::uintptr_t) group.native_handle())) {
       if (exit_timeout.count() > 0) {
@@ -105,10 +124,7 @@ namespace proc {
       group.detach();
     }
 
-    if (proc.valid()) {
-      // avoid zombie process
-      proc.detach();
-    }
+    reap_in_background(std::move(proc));
   }
 
   /**
@@ -146,7 +162,15 @@ namespace proc {
     // If the cmd path is not an absolute path, resolve it using our PATH variable
     boost::filesystem::path cmd_path(parts.at(0));
     if (!cmd_path.is_absolute()) {
-      cmd_path = boost::process::v1::search_path(parts.at(0));
+      // Search the child's PATH. Boost's default search list reads this process's environment through a
+      // std::locale("") on POSIX, which throws when an LC_* variable names a locale that is not installed.
+      if (const auto path_var = env.find("PATH"); path_var != env.end()) {
+        const auto path_entries = path_var->to_vector();
+        const std::vector<boost::filesystem::path> search_dirs {path_entries.begin(), path_entries.end()};
+        cmd_path = boost::process::v1::search_path(parts.at(0), search_dirs);
+      } else {
+        cmd_path = boost::process::v1::search_path(parts.at(0));
+      }
       if (cmd_path.empty()) {
         BOOST_LOG(error) << "Unable to find executable ["sv << parts.at(0) << "]. Is it in your PATH?"sv;
         return boost::filesystem::path();
@@ -217,12 +241,40 @@ namespace proc {
     BOOST_LOG(info) << "Performance profile for ["sv << _app.name << "]: "sv << nova_perf::to_json(_app.perf).dump();
   }
 
+  std::string_view app_gamepad_choice(const std::string &setting, nova_perf::launcher_e launcher) {
+    if (!setting.empty()) {
+      return setting;
+    }
+    return launcher == nova_perf::launcher_e::none || launcher == nova_perf::launcher_e::steam ? ""sv : "game"sv;
+  }
+
   int proc_t::execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
     _executing = true;
     auto executing_guard = util::fail_guard([this]() {
       _executing = false;
     });
 
+    // Ask display_follow for the virtual display before taking our lock: it holds its own while it
+    // ends the app (terminate()), so asking it with ours held could deadlock.
+    std::string base_preload;
+    {
+      std::lock_guard lock {_mutex};
+      // The desktop values of the variables a virtual-display launch overrides, read once.
+      if (_vd_base_env.empty()) {
+        for (const auto &key : virtual_display::app_env_keys()) {
+          const auto it = _env.find(key);
+          _vd_base_env.emplace(key, it == _env.end() ? std::nullopt : std::make_optional(it->to_string()));
+        }
+      }
+      base_preload = _vd_base_env["LD_PRELOAD"].value_or(std::string {});
+    }
+    const auto vd_env = display_follow::app_env(launch_session->surround_info & 65535, launch_session->host_audio, base_preload);
+    std::optional<std::string> vd_session_dir;
+    if (const auto target = display_follow::virtual_target()) {
+      vd_session_dir = target->session_dir;
+    }
+
+    std::lock_guard lock {_mutex};
     // Ensure starting from a clean slate
     terminate();
     _last_error.clear();
@@ -290,12 +342,6 @@ namespace proc {
 
     // Nova virtual display: the app gets DISPLAY/XAUTHORITY of the virtual display, PULSE_SINK and a
     // frame cap. Put the desktop values back first so a desktop launch never inherits them.
-    if (_vd_base_env.empty()) {
-      for (const auto &key : virtual_display::app_env_keys()) {
-        const auto it = _env.find(key);
-        _vd_base_env.emplace(key, it == _env.end() ? std::nullopt : std::make_optional(it->to_string()));
-      }
-    }
     for (const auto &[key, value] : _vd_base_env) {
       if (value) {
         _env[key] = *value;
@@ -303,16 +349,13 @@ namespace proc {
         _env.erase(key);
       }
     }
-    {
-      const auto base_preload = _vd_base_env["LD_PRELOAD"].value_or(std::string {});
-      const auto vd_env = display_follow::app_env(launch_session->surround_info & 65535, launch_session->host_audio, base_preload);
-      for (const auto &[key, value] : vd_env) {
-        _env[key] = value;
-      }
-      if (!vd_env.empty()) {
-        BOOST_LOG(info) << "Launching ["sv << _app.name << "] on virtual display "sv << _env["DISPLAY"].to_string();
-        adapt_for_virtual_display();
-      }
+    for (const auto &[key, value] : vd_env) {
+      _env[key] = value;
+    }
+    const bool on_virtual_display = !vd_env.empty();
+    if (on_virtual_display) {
+      BOOST_LOG(info) << "Launching ["sv << _app.name << "] on virtual display "sv << _env["DISPLAY"].to_string();
+      adapt_for_virtual_display(vd_session_dir);
     }
     apply_perf_env();
 
@@ -323,9 +366,21 @@ namespace proc {
       _app_id = 0;
       return 404;
     }
+    if (on_virtual_display) {
+      if (auto why = move_steam_to_virtual_display()) {
+        BOOST_LOG(warning) << "Not launching ["sv << _app.name << "]: "sv << *why;
+        _last_error = std::move(*why);
+        _app_id = 0;
+        return 503;
+      }
+    }
 
     // Nova: this game's streaming power mode (raise, leave alone, or follow the host setting).
     power_mode::set_app_override(nova_perf::power_override(_app.perf));
+    // Nova: the virtual pad type for this game: its own setting, else Xbox, which every game reads.
+    // Steam games keep the client-based choice: Steam Input serves PlayStation pads (and their gyro)
+    // to any game. The desktop keeps it too.
+    platf::virtualhid::set_app_gamepad(app_gamepad_choice(_app.perf.gamepad, _app.launcher));
 
     if (!_app.output.empty() && _app.output != "null"sv) {
 #ifdef _WIN32
@@ -395,7 +450,7 @@ namespace proc {
       if (ec) {
         BOOST_LOG(warning) << "Couldn't spawn ["sv << command << "]: System: "sv << ec.message();
       } else {
-        child.detach();
+        reap_in_background(std::move(child));
       }
     }
 
@@ -423,7 +478,7 @@ namespace proc {
     return 0;
   }
 
-  void proc_t::adapt_for_virtual_display() {
+  void proc_t::adapt_for_virtual_display(const std::optional<std::string> &vd_session_dir) {
     const auto display = _env["DISPLAY"].to_string();
     if (_app.vd_share_profile) {
       BOOST_LOG(info) << "Virtual display: ["sv << _app.name << "] keeps the desktop's profile and D-Bus (nova-vd-share-profile); "
@@ -431,9 +486,8 @@ namespace proc {
                       << display;
       return;
     }
-    const auto target = display_follow::virtual_target();
-    if (target && vd_app_launch::uses_session_bus(_app.cmd)) {
-      const auto bus_env = vd_app_launch::session_env(target->session_dir, 3s);
+    if (vd_session_dir && vd_app_launch::uses_session_bus(_app.cmd)) {
+      const auto bus_env = vd_app_launch::session_env(*vd_session_dir, 3s);
       for (const auto &[key, value] : bus_env) {
         _env[key] = value;
       }
@@ -441,7 +495,7 @@ namespace proc {
         BOOST_LOG(info) << "Virtual display: ["sv << _app.name << "] runs on the virtual desktop's own D-Bus, so single-instance apps "
                                                                "(terminal, file manager) open on "sv
                         << display << " instead of joining the desktop's"sv;
-      } else if (!target->session_dir.empty()) {
+      } else if (!vd_session_dir->empty()) {
         BOOST_LOG(warning) << "Virtual display: the desktop session on "sv << display << " didn't publish its D-Bus address; ["sv << _app.name
                            << "] uses the desktop's bus, so a single-instance app may open on the desktop"sv;
       }
@@ -471,35 +525,145 @@ namespace proc {
     }
   }
 
+  namespace {
+    /**
+     * @brief Ask the user's running Steam client to close.
+     *
+     * @param steam_cmd The Steam command (vd_app_launch::steam_prefix()).
+     * @param env The desktop's environment.
+     * @return The error when the request couldn't be started.
+     */
+    std::error_code close_steam(const std::string &steam_cmd, boost::process::v1::environment &env) {
+      std::error_code ec;
+      const auto command = steam_cmd + " -shutdown";
+      auto working_dir = find_working_directory(command, env);
+      auto child = platf::run_command(false, true, command, working_dir, env, nullptr, ec, nullptr);
+      if (!ec) {
+        reap_in_background(std::move(child));
+      }
+      return ec;
+    }
+
+    void start_desktop_steam(const std::string &steam_cmd, boost::process::v1::environment &env) {
+      if (vd_app_launch::find_steam("/proc")) {
+        return;  // already back, or started by the next game
+      }
+      // In a scope of its own, so restarting Nova's service doesn't take the desktop's Steam with it.
+      const auto command = (boost::process::v1::search_path("systemd-run").empty() ? ""s : "systemd-run --user --scope --quiet --collect "s) + steam_cmd + " -silent";
+      BOOST_LOG(info) << "Starting Steam on the desktop again: ["sv << command << ']';
+      std::error_code ec;
+      auto working_dir = find_working_directory(steam_cmd, env);
+      auto child = platf::run_command(false, true, command, working_dir, env, nullptr, ec, nullptr);
+      if (ec) {
+        BOOST_LOG(warning) << "Couldn't start Steam on the desktop again: "sv << ec.message();
+      } else {
+        reap_in_background(std::move(child));
+      }
+    }
+
+    /**
+     * @brief Start Steam on the desktop again once the old client is gone. Never waits: a client that
+     * is still closing is watched in the background.
+     *
+     * @param steam_cmd The Steam command.
+     * @param env The desktop's environment.
+     * @param old_pid The client that is closing, or 0.
+     */
+    void restore_desktop_steam(const std::string &steam_cmd, boost::process::v1::environment env, const int old_pid) {
+      if (old_pid == 0 || vd_app_launch::wait_exited("/proc", old_pid, 0ms)) {
+        start_desktop_steam(steam_cmd, env);
+        return;
+      }
+      std::thread([steam_cmd, env = std::move(env), old_pid]() mutable {
+        if (vd_app_launch::wait_exited("/proc", old_pid, 60s)) {
+          start_desktop_steam(steam_cmd, env);
+        } else {
+          BOOST_LOG(warning) << "Steam didn't close within a minute, so it wasn't started on the desktop again"sv;
+        }
+      }).detach();
+    }
+  }  // namespace
+
+  boost::process::v1::environment proc_t::desktop_env() {
+    auto env = _env;
+    for (const auto &[key, value] : _vd_base_env) {
+      if (value) {
+        env[key] = *value;
+      } else {
+        env.erase(key);
+      }
+    }
+    for (const auto &[key, old] : _perf_saved) {
+      if (old) {
+        env[key] = *old;
+      } else {
+        env.erase(key);
+      }
+    }
+    for (const auto &key : nova_compat::env_keys()) {
+      env.erase(key);
+    }
+    return env;
+  }
+
+  std::optional<std::string> proc_t::move_steam_to_virtual_display() {
+    const auto steam_cmd = vd_app_launch::steam_prefix(_app.cmd);
+    if (steam_cmd.empty()) {
+      return std::nullopt;
+    }
+    const auto display = _env["DISPLAY"].to_string();
+    const auto steam = vd_app_launch::find_steam("/proc");
+    if (!steam || steam->display == display) {
+      return std::nullopt;  // Steam starts with this launch, or already runs here
+    }
+    const auto &mode = _app.vd_steam.empty() ? config::video.virtual_display_steam : _app.vd_steam;
+    if (mode == "desktop") {
+      BOOST_LOG(warning) << "Virtual display: Steam already runs on "sv << steam->display << ", so ["sv << _app.name
+                         << "] opens there, not on "sv << display << " (virtual_display_steam = desktop)"sv;
+      return std::nullopt;
+    }
+    if (mode == "refuse") {
+      return "Steam is open on the host's screen, so the game would start there instead of on this stream. Close Steam on the host and try again."s;
+    }
+    if (steam->game_running) {
+      return "A Steam game is running on the host's screen. Close it first: Nova moves Steam to this stream only when no Steam game is running."s;
+    }
+    BOOST_LOG(info) << "Virtual display: Steam runs on "sv << steam->display << "; closing it so ["sv << _app.name << "] starts it on "sv << display
+                    << " (it starts on the desktop again after the stream; virtual_display_steam = restart)"sv;
+    auto env = desktop_env();
+    if (const auto ec = close_steam(steam_cmd, env)) {
+      return "Couldn't close Steam on the host's screen (" + ec.message() + "). Close it on the host and try again.";
+    }
+    if (!vd_app_launch::wait_exited("/proc", steam->pid, 20s)) {
+      // It may still close later; then it comes back where the user had it.
+      restore_desktop_steam(steam_cmd, std::move(env), steam->pid);
+      return "Steam on the host's screen didn't close within 20 seconds. Close it on the host and try again."s;
+    }
+    _steam_moved = steam_cmd;
+    return std::nullopt;
+  }
+
   const std::string &proc_t::last_error() const {
     return _last_error;
   }
 
   int proc_t::running() {
-#ifndef _WIN32
-    // On POSIX OSes, we must periodically wait for our children to avoid
-    // them becoming zombies. This must be synchronized carefully with
-    // calls to bp::wait() and platf::process_group_running() which both
-    // invoke waitpid() under the hood.
-    auto reaper = util::fail_guard([]() {
-      while (waitpid(-1, nullptr, WNOHANG) > 0);
-    });
-#endif
-
+    std::unique_lock lock {_mutex, std::try_to_lock};
+    if (!lock.owns_lock()) {
+      // Another thread is starting or quitting the app. The stream threads poll this every few ms,
+      // so answer from that state instead of waiting for it.
+      return _ending ? 0 : std::max(0, static_cast<int>(_app_id));
+    }
     // Nova: the launched process is asked first. Boost only learns its exit code when it reaps it
     // itself; the group check below would reap it too and leave auto-detach without an exit code.
     if (placebo) {
       return _app_id;
     } else if (_process.running()) {
       // The app is still running only if the initial process launched is still running
-      if (!game_lingered()) {
-        return _app_id;
-      }
+      return _app_id;
     } else if (_app.wait_all && _process_group && platf::process_group_running((std::uintptr_t) _process_group.native_handle())) {
       // The app is still running if any process in the group is still running
-      if (!game_lingered()) {
-        return _app_id;
-      }
+      return _app_id;
     } else if (_app.auto_detach && _process.native_exit_code() == 0 && std::chrono::steady_clock::now() - _app_launch_time < 5s) {
       BOOST_LOG(info) << "App exited gracefully within 5 seconds of launch. Treating the app as a detached command."sv;
       BOOST_LOG(info) << "Adjust this behavior in the Applications tab or apps.json if this is not what you want."sv;
@@ -517,23 +681,16 @@ namespace proc {
     return 0;
   }
 
-  bool proc_t::game_lingered() {
-    app_processes::members_t seen;
-    {
-      // running() is called from the stream, HTTP and watcher threads; one look at a time is enough.
-      static std::mutex linger_mutex;
-      std::unique_lock lock {linger_mutex, std::try_to_lock};
-      const auto now = std::chrono::steady_clock::now();
-      if (!lock.owns_lock() || now - _linger_checked < 1s) {
-        return false;
-      }
-      _linger_checked = now;
-      const int root = _process.valid() ? static_cast<int>(_process.id()) : 0;
-      const int pgid = _process_group.valid() ? static_cast<int>(_process_group.native_handle()) : 0;
-      seen = app_processes::members(app_processes::snapshot(), root, pgid);
-      if (!_linger.update(seen, now)) {
-        return false;
-      }
+  bool proc_t::end_lingering_game() {
+    std::unique_lock lock {_mutex, std::try_to_lock};
+    if (!lock.owns_lock() || _app_id <= 0 || placebo || !_process.valid()) {
+      return false;
+    }
+    const int root = static_cast<int>(_process.id());
+    const int pgid = _process_group.valid() ? static_cast<int>(_process_group.native_handle()) : 0;
+    const auto seen = app_processes::members(app_processes::snapshot(), root, pgid);
+    if (!_linger.update(seen, std::chrono::steady_clock::now())) {
+      return false;
     }
     BOOST_LOG(info) << "App ["sv << _app.name << "]: the game exited; only Wine/Proton helpers remain ("sv << seen.helper_names()
                     << "), ending the app"sv;
@@ -550,6 +707,8 @@ namespace proc {
   }
 
   void proc_t::terminate() {
+    // /cancel, the web UI, the idle watcher and the app exiting by itself can all end it at once.
+    std::lock_guard lock {_mutex};
     _ending = true;
     auto ending_guard = util::fail_guard([this]() {
       _ending = false;
@@ -559,10 +718,26 @@ namespace proc {
     placebo = false;
     _detached = false;
     _linger.reset();
-    _linger_checked = {};
+    // Nova: Steam was moved to the virtual display for this app. Ask it to close there before the
+    // app's processes are killed. The wait is short: stopping Nova has to finish within 10 seconds.
+    const auto steam_cmd = std::exchange(_steam_moved, {});
+    auto steam_env = steam_cmd.empty() ? boost::process::v1::environment {} : desktop_env();
+    int steam_pid = 0;
+    if (!steam_cmd.empty()) {
+      const auto steam = vd_app_launch::find_steam("/proc");
+      if (steam && steam->display != steam_env["DISPLAY"].to_string()) {
+        steam_pid = steam->pid;
+        if (!close_steam(steam_cmd, steam_env)) {
+          vd_app_launch::wait_exited("/proc", steam_pid, 4s);
+        }
+      }
+    }
     terminate_process_group(_process, _process_group, _app.exit_timeout);
     _process = boost::process::v1::child();
     _process_group = boost::process::v1::group();
+    if (!steam_cmd.empty()) {
+      restore_desktop_steam(steam_cmd, std::move(steam_env), steam_pid);
+    }
 
     for (; _app_prep_it != _app_prep_begin; --_app_prep_it) {
       auto &cmd = *(_app_prep_it - 1);
@@ -606,8 +781,9 @@ namespace proc {
 
     _app_id = -1;
     _app_started_at = 0;
-    // Nova: no game, no per-game power mode.
+    // Nova: no game, no per-game power mode or controller type.
     power_mode::set_app_override(std::nullopt);
+    platf::virtualhid::set_app_gamepad(""sv);
   }
 
   int proc_t::running_bitrate_cap() const {
@@ -619,6 +795,7 @@ namespace proc {
   }
 
   void proc_t::replace_apps(proc_t &&parsed) {
+    std::lock_guard lock {_mutex};
     _apps = std::move(parsed._apps);
     if (_app_id <= 0 && !placebo && !_process.valid()) {
       // Nothing runs: the environment (from the new config) can be replaced too. A running app
@@ -1050,6 +1227,10 @@ namespace proc {
         }
         ctx.steam_appid = steam_appid.value_or(0);
         ctx.vd_share_profile = app_node.get<bool>("nova-vd-share-profile"s, false);
+        ctx.vd_steam = app_node.get<std::string>("nova-vd-steam"s, "");
+        if (ctx.vd_steam != "restart" && ctx.vd_steam != "refuse" && ctx.vd_steam != "desktop") {
+          ctx.vd_steam.clear();
+        }
         // The launcher kind and performance profile come from the same rules the Nova API uses.
         {
           nlohmann::json view = nlohmann::json::object();
@@ -1065,6 +1246,7 @@ namespace proc {
               {"mangohud", perf->get<bool>("mangohud"s, false)},
               {"bitrate_kbps", perf->get<int>("bitrate_kbps"s, 0)},
               {"power", perf->get<std::string>("power"s, "default")},
+              {"gamepad", perf->get<std::string>("gamepad"s, "")},
             };
           } else if (auto compat = app_node.get_child_optional("nova-compat"s)) {
             view["nova-compat"] = {

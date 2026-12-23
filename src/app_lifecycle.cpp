@@ -212,6 +212,7 @@ namespace app_lifecycle {
     observation_t seen;
     seen.busy = !busy.owns_lock() || proc::proc.executing();
     if (!seen.busy) {
+      proc::proc.end_lingering_game();
       seen.sessions = rtsp_stream::session_count();
       if (seen.sessions == 0) {
         // Also reaps the app and runs its undo commands when it exited.

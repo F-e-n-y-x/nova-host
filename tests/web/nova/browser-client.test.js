@@ -99,7 +99,7 @@ describe('browser client links', () => {
     expect(SECTIONS.find((s) => s.id === 'network').options).toContain('web_client')
     const network = tabs.find((tab) => tab.id === 'network')
     expect(network.options.web_client).toBe('disabled')
-    expect(en.config.web_client_desc).toContain('LAN and Tailscale')
+    expect(en.config.web_client_desc).toContain('Reachable from your local network and Tailscale')
   })
 })
 

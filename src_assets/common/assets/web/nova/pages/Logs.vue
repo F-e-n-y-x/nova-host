@@ -11,6 +11,7 @@ import NvPage from '../components/NvPage.vue'
 import VirtualInputCard from './logs/VirtualInputCard.vue'
 import DiagnosticsPanel from './logs/DiagnosticsPanel.vue'
 import HealthPanel from './logs/HealthPanel.vue'
+import CrashReportsPanel from './logs/CrashReportsPanel.vue'
 import LogViewer from './logs/LogViewer.vue'
 import { getConfig, useAsync } from '../api'
 
@@ -33,6 +34,7 @@ const viewer = shallowRef(null)
       <LogViewer ref="viewer" class="nv-logs-layout__log" />
       <aside class="nv-logs-layout__side" :aria-label="t('nova.logs.diagnostics')">
         <HealthPanel />
+        <CrashReportsPanel />
         <DiagnosticsPanel :platform="platform" :loading="config.loading.value" />
       </aside>
     </div>

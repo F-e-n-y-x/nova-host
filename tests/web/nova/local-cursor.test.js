@@ -14,8 +14,8 @@ describe('local cursor setting', () => {
   })
 
   it('has a label and says the video leaves the cursor out', () => {
-    expect(en.config.local_cursor).toBe('Local cursor')
+    expect(en.config.local_cursor).toBe('Pointer drawn on the device')
     expect(en.config.local_cursor_desc).toMatch(/leaves it out of the video/)
-    expect(en.config.local_cursor_desc).toMatch(/Virtual display/)
+    expect(en.config.local_cursor_desc).toMatch(/Linux X11 only/)
   })
 })

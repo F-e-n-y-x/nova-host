@@ -5,6 +5,7 @@
 // standard includes
 #include <algorithm>
 #include <filesystem>
+#include <set>
 #include <format>
 #include <fstream>
 #include <functional>
@@ -799,6 +800,7 @@ namespace config {
     "headless_x",  // virtual_display (Nova)
     "openbox",  // virtual_display_wm (Nova)
     "desktop",  // virtual_display_session (Nova)
+    "restart",  // virtual_display_steam (Nova)
     30,  // virtual_display_linger (Nova): seconds
     0,  // virtual_display_fps_cap (Nova): the client's frame rate
     {},  // encoder
@@ -1114,7 +1116,7 @@ namespace config {
         pos += (*pos == '\r') ? 2 : 1;
       }
 
-      if (!var) {
+      if (!var || is_response_only_key(var->first)) {
         continue;
       }
 
@@ -1122,6 +1124,41 @@ namespace config {
     }
 
     return vars;
+  }
+
+  std::string merge_config(const std::string_view current, const std::vector<std::pair<std::string, std::string>> &settings) {
+    std::string out;
+    std::set<std::string, std::less<>> written;
+    auto pos = std::begin(current);
+    const auto end = std::end(current);
+    while (pos < end) {
+      const auto line = pos;
+      TUPLE_2D(endl, var, parse_option(pos, end));
+      // Same line stepping as parse_config().
+      pos = endl == end ? end : std::min(end, endl + ((*endl == '\r') ? 2 : 1));
+      if (!var) {
+        out.append(line, pos);  // comments, blank lines
+        continue;
+      }
+      const auto it = std::ranges::find(settings, var->first, &std::pair<std::string, std::string>::first);
+      if (it != settings.end() && written.insert(it->first).second) {
+        out.append(line, std::find_if_not(line, pos, whitespace));  // blank lines before it
+        out += it->first + " = " + it->second + '\n';
+      }
+    }
+    if (!out.empty() && out.back() != '\n') {
+      out += '\n';
+    }
+    for (const auto &[key, value] : settings) {
+      if (!written.contains(key)) {
+        out += key + " = " + value + '\n';
+      }
+    }
+    return out;
+  }
+
+  bool is_response_only_key(const std::string_view key) {
+    return key == "username"sv || key == "platform"sv || key == "status"sv || key == "version"sv;
   }
 
   bool persist_config_option_if_missing(const std::string_view name, const std::string_view value) {
@@ -1783,6 +1820,7 @@ namespace config {
     string_restricted_f(vars, "virtual_display", video.virtual_display, {"headless_x"sv, "off"sv});
     string_f(vars, "virtual_display_wm", video.virtual_display_wm);
     string_restricted_f(vars, "virtual_display_session", video.virtual_display_session, {"desktop"sv, "bare"sv});
+    string_restricted_f(vars, "virtual_display_steam", video.virtual_display_steam, {"restart"sv, "refuse"sv, "desktop"sv});
     int_between_f(vars, "virtual_display_linger", video.virtual_display_linger, {0, 3600});
     int_between_f(vars, "virtual_display_fps_cap", video.virtual_display_fps_cap, {-1, 1000});
     string_f(vars, "encoder", video.encoder);

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mountNova } from './helpers.js'
 import HealthPanel from '../../../src_assets/common/assets/web/nova/pages/logs/HealthPanel.vue'
+import CrashReportsPanel from '../../../src_assets/common/assets/web/nova/pages/logs/CrashReportsPanel.vue'
 import SettingControl from '../../../src_assets/common/assets/web/configs/components/SettingControl.vue'
 import {
   encoderSummary, hostEncoders, pickerChoices, resetHostProbes, useHostProbes,
@@ -102,5 +103,34 @@ describe('HealthPanel', () => {
     const w = mountNova(HealthPanel, { props: { load: async () => null } })
     await flushPromises()
     expect(w.find('.nv-checks').exists()).toBe(false)
+  })
+})
+
+describe('CrashReportsPanel', () => {
+  it('lists device reports and loads one when opened', async () => {
+    const load = async () => ({ dir: '/cfg/crash-reports', reports: [
+      { file: 'a.json', kind: 'crash', client_name: 'Tablet', device: 'Pixel 7', app_version: '0.4.4', received_at: '2026-10-17T10:00:05.000Z', message: 'NullPointerException' },
+    ] })
+    const loadOne = vi.fn(async () => '{"kind":"crash","stacktrace":"at x"}')
+    const w = mountNova(CrashReportsPanel, { props: { load, loadOne } })
+    await flushPromises()
+    expect(w.text()).toContain('Tablet · Pixel 7 · 0.4.4')
+    expect(w.text()).toContain('2026-10-17 10:00:05')
+    expect(w.text()).toContain('/cfg/crash-reports')
+    const details = w.find('details')
+    details.element.open = true
+    await details.trigger('toggle')
+    await flushPromises()
+    expect(loadOne).toHaveBeenCalledWith('a.json')
+    expect(w.find('.nv-reports__json').text()).toContain('"stacktrace": "at x"')
+  })
+
+  it('says so when there are none, and hides without the API', async () => {
+    const empty = mountNova(CrashReportsPanel, { props: { load: async () => ({ reports: [] }) } })
+    await flushPromises()
+    expect(empty.text()).toContain('No crash or error reports')
+    const none = mountNova(CrashReportsPanel, { props: { load: async () => null } })
+    await flushPromises()
+    expect(none.find('.nv-reports').exists()).toBe(false)
   })
 })

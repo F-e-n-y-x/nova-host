@@ -291,6 +291,23 @@ private:
   #endif
 };
 
+TEST_F(SystemTrayTest, WithoutATrayTheMainLoopRunsUntilShutdown) {
+  // The tray couldn't be created at login (no status-notifier host yet). The main loop used to
+  // return at once, which shut the browser client down for the rest of the session.
+  ASSERT_FALSE(system_tray::tray_initialized_for_testing());
+  auto shutdown_event = std::make_shared<safe::event_t<bool>>();
+  std::atomic_bool returned {false};
+  std::thread loop {[&]() {
+    system_tray::run_main_loop(shutdown_event);
+    returned = true;
+  }};
+  std::this_thread::sleep_for(300ms);
+  EXPECT_FALSE(returned) << "the main loop must wait for shutdown";
+  shutdown_event->raise(true);
+  loop.join();
+  EXPECT_TRUE(returned);
+}
+
 TEST_F(SystemTrayTest, UpdatesAreIgnoredBeforeInitialization) {
   EXPECT_FALSE(system_tray::tray_initialized_for_testing());
   EXPECT_EQ(system_tray::process_tray_events(), 1);

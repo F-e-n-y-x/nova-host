@@ -185,6 +185,11 @@ export const OPTIONS = {
     choices: ['desktop', 'bare'].map((value) => ({ value, label: `nova.settings.choices.virtual_display_session_${value}` })),
     when: (c) => c.display_follow !== 'off' && c.virtual_display !== 'off',
   },
+  virtual_display_steam: {
+    type: 'choice', platforms: ['linux'],
+    choices: ['restart', 'refuse', 'desktop'].map((value) => ({ value, label: `nova.settings.choices.virtual_display_steam_${value}` })),
+    when: (c) => c.display_follow !== 'off' && c.virtual_display !== 'off',
+  },
   virtual_display_linger: {
     type: 'number', unit: 's', min: 0, max: 3600, integer: true, platforms: ['linux'],
     when: (c) => c.display_follow !== 'off',
@@ -462,7 +467,7 @@ export const SECTIONS = [
     id: 'display',
     options: ['display_follow', 'max_bitrate', 'abr_enabled', 'app_idle_quit_hours', 'stream_audio', 'audio_sink',
       'abr_min_bitrate', 'minimum_fps_target', 'max_fps_target', 'capture', 'capture_pacing', 'display_follow_cmd', 'virtual_display',
-      'virtual_display_wm', 'virtual_display_session', 'virtual_display_linger', 'virtual_display_fps_cap', 'adapter_name',
+      'virtual_display_wm', 'virtual_display_session', 'virtual_display_steam', 'virtual_display_linger', 'virtual_display_fps_cap', 'adapter_name',
       'output_name', 'virtual_sink', 'install_steam_audio_drivers', 'mic_enabled',
       'dd_configuration_option', 'dd_resolution_option', 'dd_manual_resolution', 'dd_refresh_rate_option', 'dd_manual_refresh_rate',
       'dd_hdr_option', 'dd_wa_hdr_toggle_delay', 'dd_config_revert_delay', 'dd_config_revert_on_disconnect', 'dd_mode_remapping'],

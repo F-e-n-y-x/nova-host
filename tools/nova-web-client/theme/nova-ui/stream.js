@@ -1,10 +1,10 @@
 // Nova browser client: the stream page's interface, on top of moonlight-web-stream's stream.js.
 //
 // Upstream builds the stream (video, audio, input) and exposes its ViewerApp as window.app. This
-// module adds Nova's loading and error screen, an auto-hiding top bar, a side menu (fullscreen,
-// keyboard, mouse mode, stats, quality, disconnect or quit) and shortcuts. It only calls
-// ViewerApp's public methods and hides upstream's own sidebar and connection dialog with CSS, so
-// upstream's TypeScript stays unmodified apart from the small patches in ../patches.
+// module adds Nova's loading, reconnect and error screen, a small control dock at the top centre,
+// a side menu (fullscreen, mouse, stats, quality, disconnect or quit), a stats overlay and
+// shortcuts. It only calls ViewerApp's public methods and hides upstream's own sidebar and
+// connection dialog with CSS; upstream's TypeScript changes only through ../patches.
 import {
   DISPLAY_LABEL, aboutDialog, creditLine, el, formatMbps, getJson, icon, logo, overlay, postJson, qualityFields,
   qualitySummary, readSettings, segmented, toast,
@@ -17,12 +17,27 @@ const display = query.get('novaDisplay')
 const isTouch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0
 const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 const CHORD = mac ? ['Ctrl', '⌥', '⇧'] : ['Ctrl', 'Alt', 'Shift']
+// Chrome and Edge lock the keyboard in full screen, so Esc goes to the game and has to be held to leave.
+const keyboardLock = !!navigator.keyboard?.lock
 document.documentElement.classList.toggle('is-touch', isTouch)
 
 const S = {
   app: null, title: '', phase: 'connecting', error: null, log: [], capabilities: null, status: 'Ok',
-  hud: false, menuOpen: false, videoAt: 0, started: performance.now(), lastLoss: null, session: null,
+  hud: false, menuOpen: false, played: false, session: null, held: 0, net: 'new',
 }
+
+// Reconnects after a lost connection, kept across the reload that does them.
+const RECONNECT_KEY = 'nvReconnect'
+const MAX_RECONNECTS = 3
+function reconnectState() {
+  try {
+    const r = JSON.parse(sessionStorage.getItem(RECONNECT_KEY) || 'null')
+    // Attempts older than two minutes don't count: that was an earlier, separate drop.
+    return r && r.url === location.href && Date.now() - r.at < 120000 ? r : { n: 0 }
+  } catch { return { n: 0 } }
+}
+function saveReconnect(n) { try { sessionStorage.setItem(RECONNECT_KEY, JSON.stringify({ n, at: Date.now(), url: location.href })) } catch { /* private mode */ } }
+function clearReconnect() { try { sessionStorage.removeItem(RECONNECT_KEY) } catch { /* private mode */ } }
 
 // ------------------------------------------------------------------------------ root
 // Everything Nova draws lives in one root that swallows input events, so clicks and keys in the
@@ -34,6 +49,22 @@ for (const type of ['keydown', 'keyup', 'paste', 'mousedown', 'mouseup', 'mousem
 
 const streamInput = () => S.app?.getStream?.()?.getInput?.()
 const refocusStream = () => { document.getElementById('input')?.focus({ preventScroll: true }) }
+
+// Mouse buttons pressed on the game. A button released over Nova's controls, or while the window
+// lost focus, never reaches upstream, so it would stay held on the PC: release it here.
+// Upstream's buttons are the DOM button + 1 (left 1, middle 2, right 3, back 4, forward 5).
+function releaseButtons(mask = S.held) {
+  for (let b = 0; b < 5; b++) if (mask & (1 << b)) streamInput()?.sendMouseButton?.(false, b + 1)
+  S.held &= ~mask
+}
+document.addEventListener('mousedown', (e) => { if (e.button < 5 && !root.contains(e.target)) S.held |= 1 << e.button }, true)
+addEventListener('mouseup', (e) => {
+  const bit = 1 << e.button
+  if (!(S.held & bit)) return
+  if (root.contains(e.target)) releaseButtons(bit)
+  else S.held &= ~bit
+}, true)
+addEventListener('blur', () => releaseButtons())
 
 // ------------------------------------------------------------------------------ loading / error veil
 
@@ -63,10 +94,13 @@ const veil = (() => {
   function setStep(n) {
     [...steps.children].forEach((li, i) => { li.className = i < n ? 'is-done' : i === n ? 'is-now' : '' })
   }
-  function loadingActions() {
-    actions.replaceChildren(el('a', { class: 'nv-btn nv-btn--secondary', href: '/' }, icon('back', 'nv-icon--sm'), 'Back to games'), logBtn)
+  const back = () => el('a', { class: 'nv-btn nv-btn--secondary', href: '/' }, icon('back', 'nv-icon--sm'), 'Back to games')
+  function show(mode) {
+    node.classList.remove('is-gone', 'is-error', 'is-reconnect')
+    if (mode) node.classList.add(mode)
+    node.removeAttribute('aria-hidden'); node.removeAttribute('inert')
   }
-  loadingActions()
+  actions.replaceChildren(back(), logBtn)
   setStep(0)
   return {
     node,
@@ -82,27 +116,37 @@ const veil = (() => {
         box.append(el('span', { class: 'nv-art__placeholder' }, el('span', {}, name || '')))
       }
     },
-    setTitle(t) { if (!S.error) title.textContent = t },
-    status(text, step) { if (S.error) return; status.textContent = text; if (step != null) setStep(step) },
+    setTitle(t) { if (S.phase === 'connecting') title.textContent = t },
+    status(text, step) { if (S.phase !== 'connecting') return; status.textContent = text; if (step != null) setStep(step) },
     slow(text) { slow.hidden = !text; slow.textContent = text || '' },
     log() { if (log.classList.contains('is-shown')) { log.textContent = S.log.join('\n'); log.scrollTop = log.scrollHeight } },
     hide() { node.classList.add('is-gone'); node.setAttribute('aria-hidden', 'true'); node.setAttribute('inert', '') },
+    reconnecting(n, onCancel) {
+      show('is-reconnect')
+      title.textContent = 'Connection lost'
+      status.textContent = `Reconnecting to your PC… (try ${n} of ${MAX_RECONNECTS}). The game keeps running.`
+      slow.hidden = true
+      setStep(1)
+      actions.replaceChildren(
+        el('button', { type: 'button', class: 'nv-btn nv-btn--secondary', 'data-autofocus': true, onclick: onCancel }, icon('close', 'nv-icon--sm'), 'Stop'),
+        back(), logBtn)
+      actions.firstChild.focus()
+    },
     error(heading, text) {
-      node.classList.remove('is-gone'); node.classList.add('is-error'); node.removeAttribute('aria-hidden'); node.removeAttribute('inert')
+      show('is-error')
       title.textContent = heading
       status.textContent = text
       slow.hidden = true
       actions.replaceChildren(
         el('button', { type: 'button', class: 'nv-btn nv-btn--primary', 'data-autofocus': true, onclick: () => location.reload() }, icon('refresh', 'nv-icon--sm'), 'Try again'),
-        el('a', { class: 'nv-btn nv-btn--secondary', href: '/' }, icon('back', 'nv-icon--sm'), 'Back to games'),
-        logBtn)
+        back(), logBtn)
       actions.firstChild.focus()
     },
   }
 })()
 root.append(veil.node)
 
-// ------------------------------------------------------------------------------ top bar
+// ------------------------------------------------------------------------------ hint + net pill
 
 const hint = el('div', { class: 'nv-hint', role: 'status', 'aria-live': 'polite' })
 let hintTimer = 0
@@ -112,33 +156,39 @@ function showHint(content, ms = 3500) {
   clearTimeout(hintTimer)
   hintTimer = setTimeout(() => hint.classList.remove('is-shown'), ms)
 }
-const chord = (key) => [...CHORD, key].map((k) => el('kbd', { class: 'nv-kbd' }, k))
+const kbd = (k) => el('kbd', { class: 'nv-kbd' }, k)
+const chord = (key) => [...CHORD, key].map(kbd)
 
-const bar = (() => {
-  const name = el('span', { class: 'nv-bar__name' }, 'Nova')
-  const live = el('span', { class: 'nv-chip nv-chip--success' }, el('span', { class: 'nv-dot' }), 'Live')
-  const mode = display ? el('span', { class: 'nv-chip nv-chip--accent' }, DISPLAY_LABEL[display] || display) : null
-  const fmt = el('span', { class: 'nv-chip nv-num' })
-  const btn = (label, iconName, onclick, attrs = {}) => el('button', { type: 'button', class: 'nv-icon-btn', 'aria-label': label, title: label, onclick, ...attrs }, icon(iconName))
-  const statsBtn = btn('Stats overlay', 'stats', () => toggleHud(), { 'aria-pressed': 'false', 'data-nv-optional': true, 'data-nv-keep': true })
-  const kbdBtn = btn('Keyboard', 'keyboard', () => showKeyboard(), { hidden: !isTouch })
+// Shown over the game while the connection is interrupted (WebRTC is trying to recover by itself).
+const netPill = el('div', { class: 'nv-net', role: 'status', 'aria-live': 'polite' }, el('span', { class: 'nv-spinner', 'aria-hidden': 'true' }), 'Connection interrupted · reconnecting…')
+
+// ------------------------------------------------------------------------------ dock
+// A small toolbar at the top centre. It shows for a moment when the game starts, then only when
+// the pointer rests on the top edge, the shortcut asks for it, or (touch) the handle is tapped.
+// Everything outside the dock's own buttons stays the game's.
+
+const dock = (() => {
+  const name = el('span', { class: 'nv-dock__name' }, 'Nova')
+  const dot = el('span', { class: 'nv-dock__dot', 'aria-hidden': 'true' })
+  const state = el('span', { class: 'nv-sr' }, 'Live')
+  const btn = (label, iconName, onclick, attrs = {}) => el('button', { type: 'button', class: 'nv-dock__btn', 'aria-label': label, title: label, onclick, ...attrs }, icon(iconName))
+  const statsBtn = btn('Stats overlay', 'stats', () => toggleHud(), { 'aria-pressed': 'false' })
+  const kbdBtn = isTouch ? btn('Keyboard', 'keyboard', () => showKeyboard()) : null
   const fsBtn = btn('Full screen', 'fullscreen', () => toggleFullscreen())
-  const menuBtn = el('button', { type: 'button', class: 'nv-bar__menu', 'data-nv-menu-button': true, 'aria-haspopup': 'dialog', onclick: () => menu.open() },
-    icon('menu'), el('span', {}, 'Menu'), !isTouch && el('kbd', {}, `${CHORD.join('+')}+M`))
-  const node = el('header', { class: 'nv-bar', 'aria-label': 'Stream controls' },
-    el('a', { class: 'nv-icon-btn nv-bar__back', href: '/', 'aria-label': 'Back to games (the game keeps running)', title: 'Back to games', onclick: (e) => { e.preventDefault(); disconnect() } }, icon('back')),
-    el('div', { class: 'nv-bar__title' }, logo(''), name),
-    el('div', { class: 'nv-bar__chips' }, live, mode, fmt),
-    el('span', { class: 'nv-bar__spacer' }),
-    el('div', { class: 'nv-bar__actions' }, statsBtn, kbdBtn, fsBtn, menuBtn))
+  const menuBtn = btn(`Menu (${CHORD.join('+')}+M)`, 'menu', () => menu.open(), { 'data-nv-menu-button': true, 'aria-haspopup': 'dialog' })
+  const back = el('a', { class: 'nv-dock__btn', href: '/', 'aria-label': 'Back to games (the game keeps running)', title: 'Back to games', onclick: (e) => { e.preventDefault(); disconnect() } }, icon('back'))
+  const node = el('div', { class: 'nv-dock', role: 'toolbar', 'aria-label': 'Stream controls' },
+    back, el('div', { class: 'nv-dock__title' }, dot, name, state), el('span', { class: 'nv-dock__sep', 'aria-hidden': 'true' }),
+    statsBtn, kbdBtn, fsBtn, menuBtn)
   const handle = el('button', { type: 'button', class: 'nv-handle', 'aria-label': 'Show stream controls', onclick: () => reveal(4000) })
 
   let hideTimer = 0
   let shown = false
   let hovering = false
   node.addEventListener('mouseenter', () => { hovering = true; clearTimeout(hideTimer) })
-  node.addEventListener('mouseleave', () => { hovering = false; schedule(1200) })
+  node.addEventListener('mouseleave', () => { hovering = false; schedule(900) })
   node.addEventListener('focusin', () => { clearTimeout(hideTimer); show() })
+  node.addEventListener('focusout', () => schedule(1500))
   function show() {
     if (S.phase !== 'playing' || document.pointerLockElement) return
     shown = true
@@ -149,17 +199,17 @@ const bar = (() => {
     if (hovering || S.menuOpen || node.contains(document.activeElement)) return
     shown = false
     node.classList.remove('is-shown')
-    setTimeout(() => handle.classList.add('is-dim'), 2500)
+    setTimeout(() => { if (!shown) handle.classList.add('is-dim') }, 2500)
   }
   function schedule(ms) { clearTimeout(hideTimer); hideTimer = setTimeout(hide, ms) }
   function reveal(ms = 2500) { show(); schedule(ms) }
   return {
     node, handle, reveal, show, hide: () => { hovering = false; hide() }, isShown: () => shown,
     setTitle(t) { name.textContent = t },
-    setFormat(t) { fmt.textContent = t; fmt.hidden = !t },
-    setStatus(ok) {
-      live.className = `nv-chip ${ok ? 'nv-chip--success' : 'nv-chip--warning'}`
-      live.lastChild.textContent = ok ? 'Live' : 'Poor connection'
+    setStatus(kind) {
+      node.dataset.net = kind
+      state.textContent = { ok: 'Live', poor: 'Poor connection', lost: 'Reconnecting' }[kind]
+      dot.title = state.textContent
     },
     sync() {
       const fs = !!document.fullscreenElement
@@ -170,60 +220,83 @@ const bar = (() => {
     },
   }
 })()
-root.append(bar.node, bar.handle, hint)
-fmtUpdate()
+dock.setStatus('ok')
+root.append(dock.node, dock.handle, hint, netPill)
 
-// Reveal the bar when the pointer comes near the top edge, then let it hide again.
+// The dock opens when the pointer rests on the top edge for a moment: passing through on the way
+// to the browser's tabs, or a game's own top-edge UI, doesn't pop it up.
+let edgeTimer = 0
 addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement || isTouchEvent(e)) return
-  // Only the very top edge: games keep the rest of the top of the screen for their own UI.
-  if (e.clientY <= 4) bar.reveal(2200)
+  if (document.pointerLockElement || e.sourceCapabilities?.firesTouchEvents) return
+  if (e.clientY <= 3) { if (!edgeTimer && !dock.isShown()) edgeTimer = setTimeout(() => { edgeTimer = 0; dock.reveal(2200) }, 220) }
+  else if (edgeTimer) { clearTimeout(edgeTimer); edgeTimer = 0 }
 }, { capture: true, passive: true })
-function isTouchEvent(e) { return e.sourceCapabilities?.firesTouchEvents }
 
-// ------------------------------------------------------------------------------ stats HUD
+// ------------------------------------------------------------------------------ stats
 
 const hud = (() => {
-  const item = (label) => { const v = el('span', { class: 'nv-hud__value' }, '–'); return [el('span', { class: 'nv-hud__item' }, v, el('span', { class: 'nv-hud__label' }, label)), v] }
-  const [fpsI, fps] = item('FPS')
-  const [rttI, rtt] = item('Network ms')
-  const [hostI, host] = item('Host ms')
-  const [lossI, loss] = item('Loss')
-  const [resI, res] = item('Video')
-  const close = el('button', { type: 'button', class: 'nv-hud__close', 'aria-label': 'Hide stats', title: 'Hide stats (Ctrl+Alt+Shift+S)', onclick: () => { toggleHud(false); refocusStream() } }, '×')
-  const node = el('div', { class: 'nv-hud' }, fpsI, rttI, hostI, lossI, resI, close)
-  return { node, fps, rtt, host, loss, lossI, res }
+  const items = {}
+  const node = el('div', { class: 'nv-hud', 'aria-label': 'Stream stats' })
+  for (const [k, label] of [['fps', 'FPS'], ['mbps', 'Mbps'], ['rtt', 'Network ms'], ['decode', 'Decode ms'], ['host', 'Host ms'], ['loss', 'Loss'], ['res', 'Video']]) {
+    const v = el('span', { class: 'nv-hud__value' }, '–')
+    const item = el('span', { class: 'nv-hud__item' }, v, el('span', { class: 'nv-hud__label' }, label))
+    items[k] = { v, item }
+    node.append(item)
+  }
+  node.append(el('button', { type: 'button', class: 'nv-hud__close', 'aria-label': 'Hide stats', title: `Hide stats (${CHORD.join('+')}+S)`, onclick: () => { toggleHud(false); refocusStream() } }, icon('close', 'nv-icon--sm')))
+  return { node, items }
 })()
 root.append(hud.node)
 
-function readStats() {
-  const stats = S.app?.getStream?.()?.getStats?.()
-  if (!stats) return null
-  const d = stats.getCurrentStats?.()
-  if (!d) return null
-  const t = d.transport || {}
-  const received = Number(t.webrtcPacketsReceived) || 0
-  const lost = Number(t.webrtcPacketsLost) || 0
-  let lossPct = null
-  if (S.lastLoss && received > S.lastLoss.received) {
-    lossPct = (100 * Math.max(0, lost - S.lastLoss.lost)) / Math.max(1, received - S.lastLoss.received + Math.max(0, lost - S.lastLoss.lost))
-  }
-  S.lastLoss = { received, lost }
-  const fps = d.videoFps ?? t.webrtcFps
-  const w = d.videoWidth ?? t.videoWidth
-  const h = d.videoHeight ?? t.videoHeight
-  return {
-    fps: fps != null ? Math.round(fps) : null,
-    rtt: d.streamerRttMs ?? d.browserRtt,
-    host: d.avgHostProcessingLatencyMs,
-    loss: lossPct,
-    size: w && h ? `${w}×${h}` : null,
-    codec: d.videoCodec,
-    decoder: t.decoderImplementation || d.videoPipeline,
-    dropped: t.webrtcFramesDropped,
-  }
-}
 const n1 = (v) => (v == null || Number.isNaN(v) ? '–' : v < 10 ? v.toFixed(1) : String(Math.round(v)))
+const CODEC = { H264: 'H.264', H265: 'HEVC', AV1: 'AV1', VP8: 'VP8', VP9: 'VP9' }
+
+// Video stats straight from the browser's WebRTC connection (what this device actually receives),
+// plus the PC's encode latency from upstream's own stats.
+let last = null
+async function readStats() {
+  const pc = (window.__novaStreamInfo?.peers || []).filter((p) => p.connectionState !== 'closed').pop()
+  const out = {}
+  if (pc) {
+    let video = null
+    let pair = null
+    const codecs = {}
+    ;(await pc.getStats()).forEach((r) => {
+      if (r.type === 'inbound-rtp' && r.kind === 'video') video = r
+      else if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r
+      else if (r.type === 'codec') codecs[r.id] = r
+    })
+    if (video) {
+      const now = { t: video.timestamp, bytes: video.bytesReceived, frames: video.framesDecoded, decode: video.totalDecodeTime, recv: video.packetsReceived, lost: video.packetsLost }
+      if (last && now.t > last.t) {
+        const dt = (now.t - last.t) / 1000
+        out.mbps = (8 * (now.bytes - last.bytes)) / dt / 1e6
+        const df = now.frames - last.frames
+        if (df > 0) out.decode = (1000 * (now.decode - last.decode)) / df
+        const got = now.recv - last.recv
+        const lost = Math.max(0, now.lost - last.lost)
+        if (got + lost > 0) out.loss = (100 * lost) / (got + lost)
+      }
+      last = now
+      out.fps = video.framesPerSecond
+      if (video.frameWidth) out.size = `${video.frameWidth}×${video.frameHeight}`
+      const mime = codecs[video.codecId]?.mimeType?.split('/')[1]?.toUpperCase()
+      out.codec = CODEC[mime] || mime
+      out.decoder = video.decoderImplementation
+      out.dropped = video.framesDropped
+    }
+    if (pair?.currentRoundTripTime != null) out.rtt = pair.currentRoundTripTime * 1000
+  }
+  const d = S.app?.getStream?.()?.getStats?.()?.getCurrentStats?.()
+  if (d) {
+    out.host = d.avgHostProcessingLatencyMs
+    out.rtt ??= d.streamerRttMs ?? d.browserRtt
+    out.fps ??= d.videoFps
+    if (!out.size && d.videoWidth) out.size = `${d.videoWidth}×${d.videoHeight}`
+    out.codec ??= d.videoCodec
+  }
+  return out
+}
 
 function setStatsEnabled(on) {
   const stats = S.app?.getStream?.()?.getStats?.()
@@ -232,32 +305,30 @@ function setStatsEnabled(on) {
 function toggleHud(force) {
   S.hud = force ?? !S.hud
   hud.node.classList.toggle('is-shown', S.hud)
-  bar.sync()
+  dock.sync()
   menu.sync()
   try { localStorage.setItem('nvStatsHud', S.hud ? '1' : '0') } catch { /* ignore */ }
 }
 
-setInterval(() => {
-  // Stats are collected while the HUD or the menu shows them.
-  const want = S.hud || S.menuOpen
+setInterval(async () => {
+  // Collected only while the overlay or the menu shows them.
+  const want = S.phase === 'playing' && (S.hud || S.menuOpen)
   setStatsEnabled(want)
-  if (!want) return
-  const s = readStats()
+  if (!want) { last = null; return }
+  const s = await readStats().catch(() => null)
   if (!s) return
-  hud.fps.textContent = s.fps ?? '–'
-  hud.rtt.textContent = n1(s.rtt)
-  hud.host.textContent = n1(s.host)
-  hud.loss.textContent = s.loss == null ? '–' : `${s.loss.toFixed(1)}%`
-  hud.lossI.classList.toggle('is-warn', (s.loss || 0) >= 2)
-  hud.res.textContent = s.size || '–'
+  const h = hud.items
+  h.fps.v.textContent = s.fps != null ? Math.round(s.fps) : '–'
+  h.mbps.v.textContent = n1(s.mbps)
+  h.rtt.v.textContent = n1(s.rtt)
+  h.decode.v.textContent = n1(s.decode)
+  h.host.v.textContent = n1(s.host)
+  h.host.item.hidden = s.host == null
+  h.loss.v.textContent = s.loss == null ? '–' : `${s.loss.toFixed(1)}%`
+  h.loss.item.classList.toggle('is-warn', (s.loss || 0) >= 2)
+  h.res.v.textContent = [s.size, s.codec].filter(Boolean).join(' ') || '–'
   menu.stats(s)
-  if (s.size || s.codec) fmtUpdate(s)
-}, 500)
-
-function fmtUpdate(s) {
-  const codec = s?.codec ? String(s.codec).replace(/^H265.*/, 'HEVC').replace(/^H264.*/, 'H.264').replace(/^AV1.*/, 'AV1') : null
-  bar.setFormat([s?.size, codec].filter(Boolean).join(' · '))
-}
+}, 1000)
 
 // ------------------------------------------------------------------------------ actions
 
@@ -267,9 +338,13 @@ async function toggleFullscreen() {
     S.app.markManualFullscreenExitRequested?.()
     await S.app.exitFullscreen()
   } else {
-    await S.app.requestFullscreen()
+    // false: Nova says how to leave full screen itself (upstream's notice is a separate popup).
+    await S.app.requestFullscreen(false)
+    if (S.app.isFullscreen() && !document.pointerLockElement) {
+      showHint(keyboardLock ? ['Full screen · hold ', kbd('Esc'), ' to exit'] : ['Full screen · press ', kbd('Esc'), ' to exit'], 3500)
+    }
   }
-  bar.sync(); menu.sync()
+  dock.sync(); menu.sync()
 }
 
 function showKeyboard() {
@@ -287,6 +362,7 @@ async function captureMouse() {
     toast("This browser didn't allow capturing the mouse", { tone: 'warning' })
   }
 }
+const toggleCapture = () => (document.pointerLockElement ? document.exitPointerLock() : captureMouse())
 
 function setMouseMode(mode) {
   if (!S.app) return
@@ -318,6 +394,7 @@ function sendCombo(keys) {
 
 async function stopStream() {
   S.leaving = true
+  clearReconnect()
   try { await S.app?.getStream?.()?.stop() } catch { /* the page is leaving anyway */ }
 }
 
@@ -362,13 +439,13 @@ function quitButton() {
 const menu = (() => {
   const sheet = el('aside', { class: 'nv-sheet nv-smenu', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'nv-menu-title' })
   const o = overlay(sheet, {
-    onClose: () => { S.menuOpen = false; refocusStream(); bar.reveal(1500) },
+    onClose: () => { S.menuOpen = false; refocusStream(); dock.reveal(1200) },
   })
   const title = el('h2', { class: 'nv-sheet__title', id: 'nv-menu-title' }, 'Nova')
   const chips = el('div', { class: 'nv-smenu__chips' })
   const band = el('div', { class: 'nv-statband' })
   const vals = {}
-  for (const [k, label] of [['fps', 'FPS'], ['rtt', 'Network'], ['host', 'Host'], ['loss', 'Loss']]) {
+  for (const [k, label] of [['fps', 'FPS'], ['mbps', 'Mbps'], ['rtt', 'Network'], ['loss', 'Loss']]) {
     vals[k] = el('div', { class: 'nv-statband__value' }, '–')
     band.append(el('div', {}, vals[k], el('div', { class: 'nv-statband__label' }, label)))
   }
@@ -382,14 +459,15 @@ const menu = (() => {
     return b
   }
   const tFull = tile('fullscreen', 'Full screen', () => toggleFullscreen())
-  const tKbd = tile('keyboard', 'Keyboard', () => showKeyboard())
-  const tMouse = tile('mouse', 'Capture mouse', () => (document.pointerLockElement ? document.exitPointerLock() : captureMouse()))
+  const tKbd = isTouch ? tile('keyboard', 'Keyboard', () => showKeyboard()) : null
+  const tMouse = tile('mouse', 'Capture mouse', toggleCapture)
   const tStats = tile('stats', 'Stats overlay', () => toggleHud())
   const tKeys = tile('command', 'Special keys', () => { keysRow.hidden = !keysRow.hidden; tKeys.setAttribute('aria-expanded', String(!keysRow.hidden)) })
   const tHome = tile('back', 'Games', () => disconnect())
   tKeys.setAttribute('aria-expanded', 'false')
   tHome.stateEl.textContent = 'Keeps running'
-  tKbd.stateEl.textContent = isTouch ? 'On screen' : 'Type on the PC'
+  if (tKbd) tKbd.stateEl.textContent = 'On screen'
+  tKeys.stateEl.textContent = 'Ctrl+Alt+Del…'
   const K = { ctrl: 17, alt: 18, shift: 16, win: 91, del: 46, tab: 9, esc: 27, f4: 115, prt: 44 }
   const keysRow = el('div', { class: 'nv-keys', hidden: true },
     ...[['Ctrl+Alt+Del', [K.ctrl, K.alt, K.del]], ['Alt+Tab', [K.alt, K.tab]], ['Win', [K.win]], ['Esc', [K.esc]], ['Alt+F4', [K.alt, K.f4]], ['Print Screen', [K.prt]]]
@@ -410,8 +488,9 @@ const menu = (() => {
   const section = (label, ...children) => el('section', { class: 'nv-section' }, el('h3', { class: 'nv-section__title' }, label), ...children)
   const body = el('div', { class: 'nv-sheet__body' },
     section('Connection', band),
-    section('Controls', el('div', { class: 'nv-tiles' }, tFull, tKbd, tMouse, tStats, tKeys, tHome), keysRow),
-    section('Mouse', mouseSeg, el('p', { class: 'nv-field__hint', style: { marginTop: '8px' } }, 'Captured sends raw movement for 3D games; press Esc to get the pointer back.')),
+    section('Controls', el('div', { class: 'nv-tiles' }, tFull, tMouse, tStats, tKbd, tKeys, tHome), keysRow),
+    section('Mouse', mouseSeg, el('p', { class: 'nv-field__hint', style: { marginTop: '8px' } },
+      'Pointer suits the desktop and menus. Captured sends raw movement for 3D games; ', ...chord('Z'), ' or Esc gives the pointer back.')),
     isTouch ? section('Touch', touchSeg) : null,
     section('Quality', summary, quality, apply),
     !isTouch ? section('Shortcuts', el('dl', { class: 'nv-shortcuts' },
@@ -446,6 +525,9 @@ const menu = (() => {
     open() {
       if (S.phase !== 'playing') return
       hint.classList.remove('is-shown')
+      // Keys held on the PC stay held while the menu has the keyboard: let them go now.
+      streamInput()?.raiseAllKeys?.()
+      releaseButtons()
       if (document.pointerLockElement) document.exitPointerLock()
       S.menuOpen = true
       renderQuality()
@@ -467,18 +549,20 @@ const menu = (() => {
       if (cfg) { mouseSeg.setValue(cfg.mouseMode); touchSeg.setValue(cfg.touchMode) }
       const touchBtn = touchSeg.querySelector('[data-value="touch"]')
       if (touchBtn && S.capabilities) touchBtn.disabled = !S.capabilities.touch
+      const poor = S.status !== 'Ok'
       chips.replaceChildren(
-        el('span', { class: `nv-chip ${S.status === 'Ok' ? 'nv-chip--success' : 'nv-chip--warning'}` }, el('span', { class: 'nv-dot' }), S.status === 'Ok' ? 'Live' : 'Poor connection'),
+        el('span', { class: `nv-chip ${poor ? 'nv-chip--warning' : 'nv-chip--success'}` }, el('span', { class: 'nv-dot' }), poor ? 'Poor connection' : 'Live'),
         display ? el('span', { class: 'nv-chip nv-chip--accent' }, DISPLAY_LABEL[display] || display) : null,
         el('span', { class: 'nv-chip nv-num' }, formatMbps(readSettings().bitrate)))
     },
     stats(s) {
       if (!o.isOpen()) return
-      vals.fps.textContent = s.fps ?? '–'
+      vals.fps.textContent = s.fps != null ? Math.round(s.fps) : '–'
+      vals.mbps.textContent = n1(s.mbps)
       vals.rtt.textContent = s.rtt == null ? '–' : `${n1(s.rtt)} ms`
-      vals.host.textContent = s.host == null ? '–' : `${n1(s.host)} ms`
       vals.loss.textContent = s.loss == null ? '–' : `${s.loss.toFixed(1)}%`
-      line.textContent = [s.size, s.codec, s.decoder && `decoder ${s.decoder}`, s.dropped != null && `${s.dropped} frames dropped`].filter(Boolean).join(' · ') || 'Collecting…'
+      line.textContent = [s.size, s.codec, s.decode != null && `decode ${n1(s.decode)} ms`, s.host != null && `PC ${n1(s.host)} ms`,
+        s.decoder && `decoder ${s.decoder}`, s.dropped != null && `${s.dropped} frames dropped`].filter(Boolean).join(' · ') || 'Collecting…'
     },
   }
 })()
@@ -492,7 +576,7 @@ let about = null
 addEventListener('keydown', (e) => {
   if (!(e.ctrlKey && e.altKey && e.shiftKey)) return
   const action = { KeyM: () => menu.toggle(), KeyQ: () => disconnect(), KeyS: () => toggleHud(), KeyF: () => toggleFullscreen(), KeyX: () => toggleFullscreen(),
-    KeyZ: () => (document.pointerLockElement ? document.exitPointerLock() : captureMouse()) }[e.code]
+    KeyZ: toggleCapture }[e.code]
   if (!action) return
   e.preventDefault()
   e.stopImmediatePropagation()
@@ -500,16 +584,32 @@ addEventListener('keydown', (e) => {
   action()
 }, { capture: true })
 
-document.addEventListener('fullscreenchange', () => { bar.sync(); menu.sync() })
+document.addEventListener('fullscreenchange', () => { dock.sync(); menu.sync() })
 document.addEventListener('pointerlockchange', () => {
   menu.sync()
   if (document.pointerLockElement) {
-    bar.hide()
-    showHint(['Mouse captured · press ', el('kbd', { class: 'nv-kbd' }, 'Esc'), ' to release'], 3000)
+    dock.hide()
+    // In full screen with the keyboard locked, Esc goes to the game: say what releases the mouse.
+    showHint(document.fullscreenElement && keyboardLock
+      ? ['Mouse captured · ', ...chord('Z'), ' releases it']
+      : ['Mouse captured · press ', kbd('Esc'), ' to release'], 3500)
   } else if (S.phase === 'playing') {
-    bar.reveal(2500)
+    hint.classList.remove('is-shown')
   }
 })
+
+// ------------------------------------------------------------------------------ connection
+
+function setNet(stateName) {
+  if (S.net === stateName) return
+  S.net = stateName
+  const lost = S.phase === 'playing' && stateName === 'disconnected'
+  netPill.classList.toggle('is-shown', lost)
+  dock.setStatus(lost ? 'lost' : S.status !== 'Ok' ? 'poor' : 'ok')
+}
+function watchPeer(pc) {
+  pc.addEventListener('connectionstatechange', () => setNet(pc.connectionState))
+}
 
 // ------------------------------------------------------------------------------ stream events
 
@@ -523,6 +623,8 @@ function onInfo(event) {
   const d = event.detail || {}
   if (d.type === 'app' && d.app?.title) {
     setTitle(d.app.title)
+    // Upstream names the tab "Stream: …" from this same event, right after Nova's listener.
+    setTimeout(() => { document.title = `${S.title} · Nova` })
   } else if (d.type === 'connectionComplete') {
     S.capabilities = d.capabilities
     veil.status('Waiting for the first picture…', 2)
@@ -533,8 +635,8 @@ function onInfo(event) {
     const ok = d.status !== 'Poor'
     if ((S.status === 'Ok') !== ok) {
       S.status = d.status
-      bar.setStatus(ok)
-      if (!ok) { toast('The connection is poor. A lower bitrate may help.', { tone: 'warning' }); bar.reveal(3000) }
+      dock.setStatus(S.net === 'disconnected' ? 'lost' : ok ? 'ok' : 'poor')
+      if (!ok && S.phase === 'playing') { toast('The connection is poor. A lower bitrate may help.', { tone: 'warning' }); dock.reveal(3000) }
       menu.sync()
     }
   } else if (d.type === 'serverMessage') {
@@ -557,43 +659,92 @@ function setTitle(t) {
   if (!t || S.title === t) return
   S.title = t
   document.title = `${t} · Nova`
-  bar.setTitle(t)
+  dock.setTitle(t)
   menu.setTitle(t)
-  veil.setTitle(S.phase === 'playing' ? t : `Starting ${t}`)
+  veil.setTitle(`Starting ${t}`)
 }
 
 function ready() {
   if (S.phase === 'playing') return
   S.phase = 'playing'
+  S.played = true
+  clearReconnect()
   // The PC draws its own pointer in the video: hide the browser's over the stream (see stream.css).
   document.body.classList.add('nv-playing')
-  S.videoAt = performance.now()
   veil.hide()
   refocusStream()
-  bar.reveal(3500)
-  if (!isTouch) setTimeout(() => showHint(['Menu: ', ...chord('M'), ' or move to the top edge'], 4000), 600)
+  dock.reveal(3500)
+  if (!isTouch) setTimeout(() => showHint(['Menu: ', ...chord('M'), ' or rest the pointer on the top edge'], 4000), 600)
   else setTimeout(() => showHint('Tap the handle at the top for the menu', 4000), 600)
+  startSound()
 }
+
+// Upstream keeps the sound muted until the first click or key on the game (the browser's autoplay
+// rule). Most browsers allow sound right away on a site the user has used, so try that first; if
+// the browser says no, keep it muted and say how to turn it on.
+function startSound() {
+  const a = document.querySelector('audio.audio-stream')
+  if (!a || !a.muted) return
+  a.muted = false
+  setTimeout(() => {
+    if (!a.paused || S.phase !== 'playing') return
+    a.muted = true
+    a.play().catch(() => {})
+    setTimeout(() => showHint(['Sound is off · ', isTouch ? 'tap the game' : 'click the game or press a key', ' to turn it on'], 6000), 4800)
+  }, 400)
+}
+
+// A lost connection (not the PC ending the stream) is retried by reloading the page, a few times.
+const RETRYABLE = /no connection was possible|Peer State to failed|WebRTC|transport/i
+const FINAL = /ConnectionTerminated|host was not found|codec|video format|video pipeline/i
+let failTimer = 0
 
 function fail(line) {
   if (S.leaving) return
-  const ended = S.phase === 'playing'
-  if (!S.error) S.error = []
+  S.error = S.error || []
   S.error.push(line)
+  if (S.phase === 'error' || S.phase === 'reconnecting') {
+    // More lines of the same failure: keep the message current, never re-decide what happened.
+    if (S.decided === 'error') veil.error(S.played ? 'The stream ended' : "Couldn't start the stream", friendly(S.error))
+    return
+  }
   if (menu.isOpen()) menu.close()
-  bar.hide()
+  dock.hide()
+  netPill.classList.remove('is-shown')
   if (document.pointerLockElement) document.exitPointerLock()
-  S.phase = 'error'
   document.body.classList.remove('nv-playing')
-  veil.error(ended ? 'The stream ended' : "Couldn't start the stream", friendly(S.error))
+  // Upstream reports a failure as several lines in a row: decide once they are all in.
+  S.phase = 'error'
+  clearTimeout(failTimer)
+  failTimer = setTimeout(decide, 300)
+}
+
+function decide() {
+  const all = S.error.join('\n')
+  const n = reconnectState().n
+  if (S.played || n > 0) {
+    if (RETRYABLE.test(all) && !FINAL.test(all) && n < MAX_RECONNECTS) {
+      S.phase = 'reconnecting'
+      S.decided = 'reconnect'
+      saveReconnect(n + 1)
+      const timer = setTimeout(() => location.reload(), 1500 + n * 1500)
+      veil.reconnecting(n + 1, () => { clearTimeout(timer); clearReconnect(); S.phase = 'error'; S.decided = 'error'; veil.error('The stream ended', friendly(S.error)) })
+      return
+    }
+    clearReconnect()
+  }
+  S.decided = 'error'
+  veil.error(S.played || n > 0 ? 'The stream ended' : "Couldn't start the stream", friendly(S.error))
 }
 
 function friendly(lines) {
   const all = lines.join('\n')
+  const played = S.played || reconnectState().n > 0
   if (/host was not found/i.test(all)) return "This stream link points to a PC the browser client doesn't know. Go back to your games and start it from there."
   if (/codec|video pipeline|video format/i.test(all)) return 'This browser cannot decode the chosen video format. Pick H.264 under Quality in the stream settings, then try again.'
-  if (/no connection was possible|WebRTC|transport/i.test(all)) return "The video connection couldn't be set up. Check that this device is on the same network as the PC and that the PC's firewall allows the browser client's ports."
   if (/ConnectionTerminated/i.test(all)) return 'The PC closed the stream. The game may have quit, or another device took over.'
+  if (played && RETRYABLE.test(all)) return "The connection to your PC dropped and didn't come back. Check this device's network, then try again; the game is still running on the PC."
+  if (RETRYABLE.test(all)) return "The video connection couldn't be set up. Check that this device is on the same network as the PC and that the PC's firewall allows the browser client's ports."
   return lines[lines.length - 1]
 }
 
@@ -604,6 +755,10 @@ setTimeout(() => { if (S.phase === 'connecting') veil.slow('Still waiting. If no
 // ------------------------------------------------------------------------------ boot
 
 document.body.append(root)
+{
+  const n = reconnectState().n
+  if (n > 0) { veil.setTitle('Reconnecting'); veil.status(`Reconnecting to your PC… (try ${n} of ${MAX_RECONNECTS})`, 0) }
+}
 
 // Game title and artwork for the loading screen.
 ;(async () => {
@@ -628,11 +783,14 @@ document.body.append(root)
 
 try { if (localStorage.getItem('nvStatsHud') === '1') toggleHud(true) } catch { /* ignore */ }
 
-// Stream events: early.js recorded them from the first one; replay those, then follow live.
+// Stream events and WebRTC connections: early.js recorded them from the first one; replay those,
+// then follow live.
 const hub = window.__novaStreamInfo
 if (hub) {
   for (const e of hub.events.splice(0)) onInfo(e)
   hub.listeners.push(onInfo)
+  hub.peers.forEach(watchPeer)
+  hub.onPeer = watchPeer
 }
 
 // Upstream's ViewerApp (window.app) drives the controls.

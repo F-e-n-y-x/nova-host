@@ -327,6 +327,7 @@ namespace display_follow {
       return outcome_e::failed;
     }
     active_ = true;
+    active_cmd_ = cmd;
     std::error_code ec;
     std::filesystem::create_directories(marker_.parent_path(), ec);
     std::ofstream {marker_} << cmd << '\n';
@@ -387,10 +388,12 @@ namespace display_follow {
       stop_virtual_locked();
       done = true;
     }
-    if (!active_ || (cmd.empty() && !native_active_)) {
+    // Shutdown passes no script: restore with the one that switched the display.
+    const auto &use = cmd.empty() ? active_cmd_ : cmd;
+    if (!active_ || (use.empty() && !native_active_)) {
       return done;
     }
-    return restore_locked(cmd) || done;
+    return restore_locked(use) || done;
   }
 
   bool controller_t::on_last_session_end(const std::string &cmd, const std::chrono::milliseconds linger) {

@@ -211,16 +211,20 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "\
             libwayland-client0, \
             libx11-6, \
             miniupnpc, \
-            openssl | libssl3")
+            openssl | libssl3, \
+            acl, \
+            openbox")
 # The display autopilot's universal VDD fallback needs the evdi DKMS module and
 # userspace library. Recommends (not Depends): installed by default, but their
 # absence never blocks the package — Fedora's equivalents live in RPM Fusion,
 # so on RPM `nova-display setup` remains the bootstrap path.
 # The Virtual display desktop (nova-vd-session) uses Openbox, the tint2 panel, nemo-desktop icons,
 # ImageMagick for the wallpaper and dbus-run-session for its private session bus; without them
-# it degrades (no panel, no icons, a plain background) instead of failing.
+# it degrades (no panel, no icons, a plain background) instead of failing. Openbox is a Depends:
+# without a window manager games on the Virtual display get no focus or fullscreen handling.
+# acl provides setfacl for 61-nova-host-vd-seat.rules (Virtual display mouse and keyboard).
 # ethtool lets the health panel read the Wake-on-LAN state.
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "evdi-dkms, libevdi1, python3, openbox, tint2, x11-xserver-utils, imagemagick, dbus-daemon | dbus-bin | dbus, ethtool")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "evdi-dkms, libevdi1, python3, tint2, x11-xserver-utils, imagemagick, dbus-daemon | dbus-bin | dbus, ethtool")
 set(CPACK_DEBIAN_PACKAGE_SUGGESTS "nemo")
 set(CPACK_RPM_PACKAGE_REQUIRES "\
             ${CPACK_RPM_PLATFORM_PACKAGE_REQUIRES} \
@@ -237,7 +241,9 @@ set(CPACK_RPM_PACKAGE_REQUIRES "\
             numactl-libs >= 2.0.14, \
             openssl >= 3.0.2, \
             pulseaudio-libs >= 10.0, \
-            which >= 2.21")
+            which >= 2.21, \
+            acl, \
+            openbox")
 list(APPEND CPACK_FREEBSD_PACKAGE_DEPS
         audio/opus
         ftp/curl

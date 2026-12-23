@@ -1883,10 +1883,13 @@ namespace video {
               img.reset();
             }
 
-            // display_wp is modified in this thread only
+            // An encoder may have looked at reinit_event just before it was raised: hand out no more
+            // references to the old display, then wait for the last one.
+            display_wp = std::weak_ptr<platf::display_t> {};
+
             // Wait for the other shared_ptr's of display to be destroyed.
             // New displays will only be created in this thread.
-            while (display_wp->use_count() != 1) {
+            while (disp.use_count() != 1) {
               // Free images that weren't consumed by the encoders. These can reference the display and prevent
               // the ref count from reaching 1. We do this here rather than on the encoder thread to avoid race
               // conditions where the encoding loop might free a good frame after reinitializing if we capture
@@ -3207,11 +3210,11 @@ namespace video {
       std::shared_ptr<platf::display_t> display;
       {
         auto lg = ref->display_wp.lock();
-        if (ref->display_wp->expired()) {
-          continue;
-        }
-
         display = ref->display_wp->lock();
+      }
+      if (!display) {
+        std::this_thread::sleep_for(1ms);
+        continue;
       }
 
       auto &encoder = *chosen_encoder;

@@ -49,11 +49,11 @@ describe('host command helpers', () => {
     expect(HOST_COMMAND_ICONS).toContain('refresh')
   })
 
-  it('is a JSON option in the Host control section, Linux only', () => {
+  it('is a JSON option in the Power section, Linux only', () => {
     expect(JSON_OPTIONS).toContain('host_commands')
     expect(OPTIONS.host_commands).toEqual({ type: 'HostCommandsEditor', platforms: ['linux'] })
     expect(OPTIONS.pcsleep_enabled.type).toBe('bool')
-    expect(SECTIONS.find((s) => s.id === 'host').options).toEqual(['pcsleep_enabled', 'host_commands'])
+    expect(SECTIONS.find((s) => s.id === 'power').options).toEqual(expect.arrayContaining(['pcsleep_enabled', 'host_commands']))
     const { config } = prepareConfig({ platform: 'linux', host_commands: '[{"id":"a","name":"A","cmd":"true"}]' })
     expect(config.host_commands).toEqual([{ id: 'a', name: 'A', cmd: 'true' }])
   })

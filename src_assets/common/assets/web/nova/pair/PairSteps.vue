@@ -1,18 +1,20 @@
 <script setup>
 /**
  * "How it works" card for the Pair page: three numbered steps naming this host, a note about
- * trust, and the address to type in when the host isn't discovered automatically.
+ * trust, and the addresses to type in when the host isn't discovered automatically.
+ *
+ * Props: hostName, addresses (`addresses` of /api/host/info: `{address, kind: 'lan'|'tailscale'}`).
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps({
   hostName: { type: String, default: '' },
+  addresses: { type: Array, default: () => [] },
 })
 
 const { t } = useI18n()
 const host = computed(() => props.hostName || t('nova.pair.this_pc'))
-const address = computed(() => (typeof window !== 'undefined' ? window.location.hostname : ''))
 const steps = computed(() => [
   { title: t('nova.pair.how_step1_title'), desc: t('nova.pair.how_step1_desc') },
   { title: t('nova.pair.how_step2_title', { host: host.value }), desc: t('nova.pair.how_step2_desc') },
@@ -33,9 +35,15 @@ const steps = computed(() => [
       </li>
     </ol>
     <p class="nv-how__note">{{ t('nova.pair.warning_desc') }}</p>
-    <p v-if="address" class="nv-how__foot">
-      {{ t('nova.pair.not_listed', { host }) }} <code class="nv-mono">{{ address }}</code>
-    </p>
+    <div v-if="addresses.length" class="nv-how__foot">
+      <p>{{ t('nova.pair.not_listed', { host }) }}</p>
+      <ul>
+        <li v-for="a in addresses" :key="a.address">
+          <code class="nv-mono">{{ a.address }}</code>
+          <span v-if="a.kind === 'tailscale'"> {{ t('nova.pair.via_tailscale') }}</span>
+        </li>
+      </ul>
+    </div>
   </section>
 </template>
 
@@ -112,6 +120,13 @@ const steps = computed(() => [
     font-size: var(--nv-text-sm);
     color: var(--nv-text-secondary);
     overflow-wrap: anywhere;
+  }
+
+  .nv-how__foot p,
+  .nv-how__foot ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
 
   .nv-how__foot code {

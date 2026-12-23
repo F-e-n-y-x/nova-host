@@ -605,6 +605,10 @@ class Session:
         rc = write_openbox_config(self.d, read_scale(self.d)) if os.path.basename(wm.split()[0]) == "openbox" else ""
         argv = shlex.split(wm) + (["--config-file", rc] if rc else [])
         self.wm = self.spawn("wm", argv)
+        if self.wm is None:
+            # Ending here would drop the private bus that app-env.json already handed out, and an
+            # app given that address fails to start. Degrade instead: no window manager.
+            log(f"running without a window manager; install {argv[0]} for window decorations")
         time.sleep(0.3)
         self.start_helpers()
 
@@ -623,7 +627,7 @@ class Session:
                     self.stop_child("nemo-desktop")
                     cfg = write_nemo_config(self.d, wallpaper, read_scale(self.d))
                     self.spawn("nemo-desktop", ["nemo-desktop"], nemo_env(cfg))
-            if self.wm is None or self.wm.poll() is not None:
+            if self.wm is not None and self.wm.poll() is not None:
                 log("the window manager exited; ending the session")
                 break
             # Restart a panel or icon view that crashed, a few times at most.

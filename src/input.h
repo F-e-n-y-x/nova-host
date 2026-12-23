@@ -35,6 +35,17 @@ namespace input {
   void reset(std::shared_ptr<input_t> &input);
 
   /**
+   * @brief Nova: reset stream input for one session, unless a newer session of the same device took it over.
+   *
+   * A device that reconnects while its old session still runs (until the ping timeout) shares the
+   * retained input state; the old session ending must not release what the new one holds.
+   *
+   * @param input Shared stream input state to reset.
+   * @param mail The resetting session's mailbox.
+   */
+  void reset(std::shared_ptr<input_t> &input, const safe::mail_t &mail);
+
+  /**
    * @brief Destroy every retained virtual gamepad session.
    *
    * Retained gamepads survive a paused transport connection so they can be reused on resume. Call this when the
@@ -145,6 +156,26 @@ namespace input {
     int gamepad_id(const std::shared_ptr<input_t> &input, std::uint8_t client_index);
 
     /**
+     * @brief Install a callback called just before dispatching a queued input packet in a test.
+     * @param hook Callback receiving the packet magic, or empty to remove it.
+     */
+    void set_input_packet_hook(std::function<void(std::uint32_t)> hook);
+
+    /**
+     * @brief Redirect input task scheduling to a test callback.
+     *
+     * @param sink Callback receiving the stream whose packet task was queued, or empty to restore the worker pool.
+     */
+    void set_input_task_sink(std::function<void(std::shared_ptr<input_t>)> sink);
+
+    /**
+     * @brief Process queued input packets on the calling thread in a test.
+     *
+     * @param input Retained stream input state.
+     */
+    void process_queued_messages(std::shared_ptr<input_t> input);
+
+    /**
      * @brief Keyboard event Sunshine emitted toward the platform backend.
      */
     struct keyboard_event_t {
@@ -191,6 +222,27 @@ namespace input {
     void send_controller_arrival(std::shared_ptr<input_t> &input, std::uint8_t controller_number, std::uint8_t type, std::uint16_t capabilities);
 
     /**
+     * @brief Whether the session with @p mail allocated @p input last (so its end may reset it).
+     *
+     * @param input Stream input state.
+     * @param mail Session mailbox.
+     * @return True for the newest session.
+     */
+    bool owns_input(const std::shared_ptr<input_t> &input, const safe::mail_t &mail);
+
+    /**
+     * @brief Pass a controller motion packet through the stream input path synchronously.
+     *
+     * @param input Stream input state.
+     * @param controller_number Client-relative controller number.
+     * @param motion_type LI_MOTION_TYPE_ACCEL or LI_MOTION_TYPE_GYRO.
+     * @param x X axis sample.
+     * @param y Y axis sample.
+     * @param z Z axis sample.
+     */
+    void send_controller_motion(std::shared_ptr<input_t> &input, std::uint8_t controller_number, std::uint8_t motion_type, float x, float y, float z);
+
+    /**
      * @brief Pass a controller state (MULTI_CONTROLLER) packet through the stream input path synchronously.
      *
      * @param input Stream input state.
@@ -228,6 +280,27 @@ namespace input {
      * @brief Release every key Sunshine tracks as pressed, as a disconnect does.
      */
     void release_held_keys();
+
+    /**
+     * @brief Process one client mouse button packet on the calling thread.
+     *
+     * @param input Retained input state.
+     * @param button Moonlight mouse button identifier, from BUTTON_LEFT through BUTTON_X2.
+     * @param release Whether the packet releases the button.
+     */
+    void send_mouse_button_packet(std::shared_ptr<input_t> &input, std::uint8_t button, bool release);
+
+    /**
+     * @brief Release every mouse button Sunshine tracks as pressed, as a disconnect does.
+     */
+    void release_held_mouse_buttons();
+
+    /**
+     * @brief Reset the stream's input state on the calling thread, as a disconnect does.
+     *
+     * @param input Retained input state (kept for a reconnect).
+     */
+    void disconnect(const std::shared_ptr<input_t> &input);
 
     /**
      * @brief Validate raw protocol input bytes for a unit test.

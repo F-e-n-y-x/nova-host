@@ -16,11 +16,9 @@ describe('remote text context setting', () => {
   })
 
   it('has a label and says what is read and what never is', () => {
-    expect(en.config.remote_text_context).toBe('Auto keyboard for text fields')
+    expect(en.config.remote_text_context).toBe('Open the keyboard on text fields')
     const desc = en.config.remote_text_context_desc
-    expect(desc).toMatch(/never reads what you type/)
-    expect(desc).toMatch(/Virtual display/)
-    expect(desc).toMatch(/Mirror/)
-    expect(desc).toMatch(/AT-SPI/)
+    expect(desc).toMatch(/never what you type/)
+    expect(desc).toMatch(/only sees which field has focus/)
   })
 })

@@ -2,6 +2,8 @@
 
 import asyncio
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -183,6 +185,30 @@ class FakeBackends:
         return ("image/png", b"\x89PNG-art") if (index, kind) == (0, "poster") else None
 
 
+class ParentPidTests(unittest.TestCase):
+    """An orphaned gateway (Nova gone before it started) exits instead of holding the port."""
+
+    def run_gateway(self, parent_pid):
+        with tempfile.TemporaryDirectory() as d:
+            args = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "nova_web_gateway.py"), "run",
+                    "--lib-dir", d, "--state-dir", os.path.join(d, "state"), "--listen-port", "1", "--upstream-port", "2",
+                    "--udp-min", "3", "--udp-max", "4", "--nova-web-port", "5", "--nova-http-port", "6",
+                    "--tls-cert", "c", "--tls-key", "k", "--parent-pid", str(parent_pid)]
+            p = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            return p.returncode, p.stderr, os.path.exists(os.path.join(d, "state"))
+
+    def test_exits_when_nova_is_not_its_parent(self):
+        code, err, started = self.run_gateway(os.getpid() + 999999)
+        self.assertEqual(code, 1)
+        self.assertIn("went away", err)
+        self.assertFalse(started)
+
+    def test_runs_when_nova_is_its_parent(self):
+        code, err, started = self.run_gateway(os.getpid())
+        self.assertEqual(code, 2)  # got past the parent check, then: no web-server in lib-dir
+        self.assertTrue(started)
+
+
 class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.seen = []
@@ -249,6 +275,24 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         head, _ = await self.get("/api/hosts", cookie="short")
         self.assertIn("401", head)
         self.assertEqual(self.seen, [])
+
+    async def test_nova_down_is_not_signed_out_and_not_cached(self):
+        def down(token):
+            self.backends.session_checks += 1
+            raise ConnectionRefusedError(111, "Connection refused")
+        real, self.backends.nova_session = self.backends.nova_session, down
+        head, body = await self.get("/stream.html")
+        self.assertIn("503", head)
+        self.assertIn("Retry-After: 3", head)
+        self.assertIn(b"Nova is starting", body)
+        self.assertIn(b'http-equiv="refresh"', body)
+        self.assertNotIn(b"Sign in", body)
+        head, _ = await self.get("/api/hosts")
+        self.assertIn("503", head)
+        self.backends.nova_session = real  # Nova is back: the next request checks again
+        head, body = await self.get("/stream.html")
+        self.assertIn("200 OK", head)
+        self.assertEqual(self.backends.session_checks, 3)
 
     async def test_session_is_cached_briefly(self):
         await self.get("/stream.html")
