@@ -1810,7 +1810,7 @@
       "preview_ready": "Ready — nobody watching",
       "preview_unavailable": "The preview isn’t available right now.",
       "preview_idle_caption": "This is what a device sees when it connects.",
-      "preview_live_caption": "What {device} sees right now · updates every 2 s",
+      "preview_live_caption": "What {device} sees right now · updates every 10 s",
       "preview_alt": "Current picture of {display}",
       "this_desktop": "this desktop",
       "session_details": "Session details",

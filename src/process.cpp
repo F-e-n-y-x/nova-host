@@ -162,7 +162,15 @@ namespace proc {
     // If the cmd path is not an absolute path, resolve it using our PATH variable
     boost::filesystem::path cmd_path(parts.at(0));
     if (!cmd_path.is_absolute()) {
-      cmd_path = boost::process::v1::search_path(parts.at(0));
+      // Search the child's PATH. Boost's default search list reads this process's environment through a
+      // std::locale("") on POSIX, which throws when an LC_* variable names a locale that is not installed.
+      if (const auto path_var = env.find("PATH"); path_var != env.end()) {
+        const auto path_entries = path_var->to_vector();
+        const std::vector<boost::filesystem::path> search_dirs {path_entries.begin(), path_entries.end()};
+        cmd_path = boost::process::v1::search_path(parts.at(0), search_dirs);
+      } else {
+        cmd_path = boost::process::v1::search_path(parts.at(0));
+      }
       if (cmd_path.empty()) {
         BOOST_LOG(error) << "Unable to find executable ["sv << parts.at(0) << "]. Is it in your PATH?"sv;
         return boost::filesystem::path();
@@ -525,14 +533,10 @@ namespace proc {
       return _app_id;
     } else if (_process.running()) {
       // The app is still running only if the initial process launched is still running
-      if (!game_lingered()) {
-        return _app_id;
-      }
+      return _app_id;
     } else if (_app.wait_all && _process_group && platf::process_group_running((std::uintptr_t) _process_group.native_handle())) {
       // The app is still running if any process in the group is still running
-      if (!game_lingered()) {
-        return _app_id;
-      }
+      return _app_id;
     } else if (_app.auto_detach && _process.native_exit_code() == 0 && std::chrono::steady_clock::now() - _app_launch_time < 5s) {
       BOOST_LOG(info) << "App exited gracefully within 5 seconds of launch. Treating the app as a detached command."sv;
       BOOST_LOG(info) << "Adjust this behavior in the Applications tab or apps.json if this is not what you want."sv;
@@ -550,23 +554,16 @@ namespace proc {
     return 0;
   }
 
-  bool proc_t::game_lingered() {
-    app_processes::members_t seen;
-    {
-      // running() is called from the stream, HTTP and watcher threads; one look at a time is enough.
-      static std::mutex linger_mutex;
-      std::unique_lock lock {linger_mutex, std::try_to_lock};
-      const auto now = std::chrono::steady_clock::now();
-      if (!lock.owns_lock() || now - _linger_checked < 1s) {
-        return false;
-      }
-      _linger_checked = now;
-      const int root = _process.valid() ? static_cast<int>(_process.id()) : 0;
-      const int pgid = _process_group.valid() ? static_cast<int>(_process_group.native_handle()) : 0;
-      seen = app_processes::members(app_processes::snapshot(), root, pgid);
-      if (!_linger.update(seen, now)) {
-        return false;
-      }
+  bool proc_t::end_lingering_game() {
+    std::unique_lock lock {_mutex, std::try_to_lock};
+    if (!lock.owns_lock() || _app_id <= 0 || placebo || !_process.valid()) {
+      return false;
+    }
+    const int root = static_cast<int>(_process.id());
+    const int pgid = _process_group.valid() ? static_cast<int>(_process_group.native_handle()) : 0;
+    const auto seen = app_processes::members(app_processes::snapshot(), root, pgid);
+    if (!_linger.update(seen, std::chrono::steady_clock::now())) {
+      return false;
     }
     BOOST_LOG(info) << "App ["sv << _app.name << "]: the game exited; only Wine/Proton helpers remain ("sv << seen.helper_names()
                     << "), ending the app"sv;
@@ -594,7 +591,6 @@ namespace proc {
     placebo = false;
     _detached = false;
     _linger.reset();
-    _linger_checked = {};
     terminate_process_group(_process, _process_group, _app.exit_timeout);
     _process = boost::process::v1::child();
     _process_group = boost::process::v1::group();

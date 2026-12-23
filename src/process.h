@@ -196,6 +196,16 @@ namespace proc {
      */
     int running();
 
+    /**
+     * @brief Nova: end the app when its game has exited and only Wine/Proton helpers keep it alive.
+     *
+     * Reads every process on the machine, so only the app watcher calls it, every few seconds.
+     * running() must stay cheap: the thread that carries a stream's input asks it all the time.
+     *
+     * @return True when the app was ended.
+     */
+    bool end_lingering_game();
+
     ~proc_t();
 
     /**
@@ -304,16 +314,6 @@ namespace proc {
     movable_atomic_t<bool> _ending {false};  ///< Nova: terminate() is running.
     movable_atomic_t<bool> _detached {false};  ///< Nova: the command exited at once and the app is treated as detached.
     app_processes::linger_t _linger;  ///< Nova: notices a game that exited while Wine/Proton helpers linger.
-    std::chrono::steady_clock::time_point _linger_checked {};  ///< Nova: last look at the app's processes.
-
-    /**
-     * @brief Nova: whether the app's game has ended although helpers still keep its process alive.
-     *
-     * Looks at /proc at most once a second.
-     *
-     * @return True when only Wine/Proton helpers have remained for a few seconds.
-     */
-    bool game_lingered();
 
     /**
      * @brief Nova: make the app open on the virtual display it is launched on (see vd_app_launch.h):

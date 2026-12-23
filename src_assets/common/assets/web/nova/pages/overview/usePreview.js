@@ -2,15 +2,16 @@
  * @file Desktop preview poller shared by the preview card and the live bar thumbnail.
  *
  * GET /api/preview?display=&w= returns a JPEG (no-store). The host allows two requests a second
- * and caches for ~1 s, so one shared poller refreshes every 2 s while the tab is visible and at
+ * and caches for ~1 s, so one shared poller refreshes every 10 s while the tab is visible and at
  * least one consumer is on screen. 404 = the host has no preview API (`available` false);
  * 503 = capture unavailable right now (`unavailable` with the host's message); 429 = skip a beat.
  */
 import { onBeforeUnmount, onMounted, reactive } from 'vue'
 import { apiFetch } from '../../../fetch_utils'
 
-export const PREVIEW_MS = 2000
-const WIDTH = 960
+// Each picture is a full desktop capture, scaled and compressed on the CPU.
+export const PREVIEW_MS = 10_000
+const WIDTH = 640
 
 export const previewState = reactive({
   /** null until the first answer; false when the host has no preview API. */
