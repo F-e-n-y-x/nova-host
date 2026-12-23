@@ -2371,7 +2371,7 @@ namespace confighttp {
     ss << request->content.rdbuf();
     try {
       // TODO: Input Validation
-      std::stringstream config_stream;
+      std::vector<std::pair<std::string, std::string>> settings;
       nlohmann::json output_tree;
       nlohmann::json input_tree = nlohmann::json::parse(ss);
       // The Web UI sends the placeholder back unchanged when the user didn't edit a secret.
@@ -2387,7 +2387,7 @@ namespace confighttp {
         *it = normalized.empty() ? nlohmann::json(nullptr) : nlohmann::json(normalized.dump());
       }
       for (const auto &[k, v] : input_tree.items()) {
-        if (v.is_null() || (v.is_string() && v.get<std::string>().empty())) {
+        if (v.is_null() || (v.is_string() && v.get<std::string>().empty()) || config::is_response_only_key(k)) {
           continue;
         }
 
@@ -2399,9 +2399,10 @@ namespace confighttp {
           bad_request(response, request, "Invalid setting: " + k);
           return;
         }
-        config_stream << k << " = " << value << std::endl;
+        settings.emplace_back(k, value);
       }
-      file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str());
+      // Keeps the owner's comments in the file.
+      file_handler::write_file(config::sunshine.config_file.c_str(), config::merge_config(file_handler::read_file(config::sunshine.config_file.c_str()), settings));
       // Nova: the browser client follows its setting at once (a missing key means the default, off).
       {
         bool web_client_on = false;

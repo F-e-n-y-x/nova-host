@@ -539,6 +539,15 @@ int main(int argc, char *argv[]) {
   // Nova: the browser client sidecar, when switched on (off by default).
   web_client::start();
 
+#ifdef __linux__
+  // Nova: at logout the tray toolkit exit(1)s on the lost X connection; make that a clean exit.
+  if (const char *display = std::getenv("DISPLAY")) {
+    platf::exit_cleanly_when_display_lost(display, [shutdown_event]() {
+      return shutdown_event->peek();
+    });
+  }
+#endif
+
   mainThreadLoop(shutdown_event);
 
   web_client::shutdown();
@@ -550,6 +559,8 @@ int main(int argc, char *argv[]) {
   // Nova: stop a virtual display (and the app on it) before the input task pool goes away.
   app_lifecycle::stop();
   display_follow::shutdown();
+  // Nova: and the GPU/CPU power mode, synchronously (the session-end worker dies with the process).
+  power_mode::shutdown();
 
   task_pool.stop();
   task_pool.join();

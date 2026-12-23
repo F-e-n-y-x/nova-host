@@ -34,6 +34,7 @@
 #include <pwd.h>
 #include <sys/resource.h>  // For setpriority
 #include <sys/socket.h>
+#include <sys/un.h>
 
 #if !defined(__FreeBSD__)
   #include <sys/capability.h>
@@ -176,6 +177,39 @@ namespace platf {
     };
 
   }  // namespace
+
+  bool x_display_reachable(const std::string &display) {
+    if (display.size() < 2 || display[0] != ':') {
+      return true;
+    }
+    const auto number = display.substr(1, display.find('.') - 1);
+    sockaddr_un addr {};
+    addr.sun_family = AF_UNIX;
+    std::snprintf(addr.sun_path, sizeof(addr.sun_path), "/tmp/.X11-unix/X%s", number.c_str());
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+      return true;
+    }
+    const bool reachable = connect(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) == 0;
+    close(fd);
+    return reachable;
+  }
+
+  void exit_cleanly_when_display_lost(std::string display, std::function<bool()> shutting_down) {
+    // Function statics outlive the atexit handler registered after them.
+    static std::string desktop;
+    static std::function<bool()> stopping;
+    desktop = std::move(display);
+    stopping = std::move(shutting_down);
+    std::atexit([]() {
+      if (desktop.empty() || (stopping && stopping()) || x_display_reachable(desktop)) {
+        return;
+      }
+      BOOST_LOG(info) << "The desktop's X display "sv << desktop << " is gone (logout); exiting cleanly"sv;
+      logging::log_flush();
+      _exit(0);
+    });
+  }
 
   bool sanitize_process_environment() {
     for (const auto *variable : privileged_gui_environment_variables) {
@@ -1371,13 +1405,15 @@ namespace platf {
   /**
    * @brief Report whether encoder backends should be probed again before streaming.
    *
-   * @return Always `true` because Linux GPU changes are not tracked by this backend.
+   * @return True when the GPU render device changed since the previous call.
    */
   bool needs_encoder_reenumeration() {
     // Only re-probe if the GPU render device changed (hotplug, driver reload).
     // Full re-probing on every reconnect leaks ~20 MB due to FFmpeg CBS
     // allocations during HEVC/AV1 codec validation.
-    static std::string last_render_device;
+    // video.cpp only asks once the startup probe chose an encoder, so the first answer compares
+    // against the device that probe ran on (otherwise the first launch re-probed for ~1.5 s).
+    static std::string last_render_device = platf::resolve_render_device();
     auto current = platf::resolve_render_device();
     if (current == last_render_device) {
       return false;
@@ -1735,7 +1771,8 @@ namespace platf {
       auto *res = drmModeGetResources(fd);
       if (res) {
         for (int i = 0; i < res->count_connectors && result.empty(); i++) {
-          auto *conn = drmModeGetConnector(fd, res->connectors[i]);
+          // The cached state: drmModeGetConnector forces a slow EDID re-probe of every output.
+          auto *conn = drmModeGetConnectorCurrent(fd, res->connectors[i]);
           if (conn) {
             if (conn->connection == DRM_MODE_CONNECTED) {
               char *render = drmGetRenderDeviceNameFromFd(fd);

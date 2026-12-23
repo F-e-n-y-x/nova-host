@@ -124,3 +124,23 @@ TEST_F(ConfigPersistenceTest, SelectsAllDriversOnlyForLicensedUsersWithoutAPrefe
   EXPECT_FALSE(config::select_all_gamepad_drivers_if_licensed(true));
   EXPECT_EQ(file_handler::read_file(config_file().string().c_str()), "gamepad_driver = all\n");
 }
+
+TEST(ConfigParse, DropsKeysTheWebUiOnlyReceives) {
+  // Older web UIs saved getConfig's response fields back into the file.
+  const auto vars = config::parse_config("username = fenyx\nplatform = linux\nstatus = true\nversion = 0.3.0\nport = 47989\n"sv);
+  EXPECT_FALSE(vars.contains("username"));
+  EXPECT_FALSE(vars.contains("platform"));
+  EXPECT_FALSE(vars.contains("status"));
+  EXPECT_FALSE(vars.contains("version"));
+  EXPECT_EQ(vars.at("port"), "47989");
+}
+
+TEST(ConfigMerge, SavingKeepsCommentsAndUpdatesSettingsInPlace) {
+  const auto current = "# my note\nport = 1\n\n# capture\nfps = [10,\n 20]\n\nold = 3\nusername = me\n"sv;
+  const auto merged = config::merge_config(current, {{"fps", "[30]"}, {"port", "2"}, {"new", "5"}});
+  EXPECT_EQ(merged, "# my note\nport = 2\n\n# capture\nfps = [30]\nnew = 5\n");
+}
+
+TEST(ConfigMerge, EmptyFileGetsEverySetting) {
+  EXPECT_EQ(config::merge_config(""sv, {{"a", "1"}, {"b", "2"}}), "a = 1\nb = 2\n");
+}

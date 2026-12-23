@@ -230,6 +230,13 @@ namespace input {
     void release_held_keys();
 
     /**
+     * @brief Reset the stream's input state on the calling thread, as a disconnect does.
+     *
+     * @param input Retained input state (kept for a reconnect).
+     */
+    void disconnect(const std::shared_ptr<input_t> &input);
+
+    /**
      * @brief Validate raw protocol input bytes for a unit test.
      *
      * @param packet Raw packet bytes.

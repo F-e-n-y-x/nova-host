@@ -2490,6 +2490,12 @@ namespace input {
   void reset_input_state(const std::shared_ptr<input_t> &input) {
     reset_mouse_buttons();
     reset_keyboard_keys();
+    // The keys are up now; so are the modifiers this retained state tracked, or a reconnect
+    // would turn plain F1-F12 / N into display-switch / cursor shortcuts.
+    input->shortcutFlags = 0;
+    input->shift_keys = {};
+    input->control_keys = {};
+    input->alt_keys = {};
     reset_gamepads(input);
   }
 
@@ -2729,6 +2735,10 @@ namespace input {
 
     void release_held_keys() {
       reset_keyboard_keys();
+    }
+
+    void disconnect(const std::shared_ptr<input_t> &input) {
+      reset_input_state(input);
     }
 
     bool is_valid_input_packet(std::span<const std::uint8_t> packet) {

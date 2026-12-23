@@ -819,6 +819,9 @@ namespace cuda {
       }
 
       ~ctx_t() {
+        if (!bound) {
+          return;
+        }
         NVFBC_RELEASE_CONTEXT_PARAMS params {NVFBC_RELEASE_CONTEXT_PARAMS_VER};
         if (func.nvFBCReleaseContext(handle, &params)) {
           BOOST_LOG(error) << "Couldn't release NvFBC context from current thread: " << func.nvFBCGetLastErrorStr(handle);
@@ -826,6 +829,7 @@ namespace cuda {
       }
 
       NVFBC_SESSION_HANDLE handle;  ///< NVIDIA FBC capture session handle.
+      bool bound = true;  ///< False once nvFBCDestroyHandle() released the context along with the handle.
     };
 
     /**
@@ -995,6 +999,8 @@ namespace cuda {
         ctx_t ctx {handle};
         if (func.nvFBCDestroyHandle(handle, &params)) {
           BOOST_LOG(error) << "Couldn't destroy session handle: "sv << func.nvFBCGetLastErrorStr(handle);
+        } else {
+          ctx.bound = false;  // destroying the handle released its context; releasing again only logs an error
         }
 
         handle_flags[SESSION_HANDLE] = false;
@@ -1100,10 +1106,12 @@ namespace cuda {
         // Force display_t::capture to initialize handle_t::capture
         cursor_visible = !*cursor;
 
-        ctx_t ctx {handle.handle};
+        // The guard is declared first so it runs last: release this context, then reset()
+        // binds its own to destroy the handle (the other order released a destroyed handle).
         auto fg = util::fail_guard([&]() {
           handle.reset();
         });
+        ctx_t ctx {handle.handle};
 
         sleep_overshoot_logger.reset();
 

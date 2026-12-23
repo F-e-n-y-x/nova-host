@@ -11,11 +11,17 @@
   #include <optional>
   #include <string>
 
+  // platform includes
+  #include <csignal>
+  #include <sys/wait.h>
+  #include <unistd.h>
+
   // lib includes
   #include <gtest/gtest.h>
 
   // local includes
   #include "src/logging.h"
+  #include "src/platform/common.h"
   #include "src/platform/linux/misc.h"
 
 namespace {
@@ -107,6 +113,64 @@ TEST_F(ProcessEnvironmentSecurity, PreservesTraySessionVariables) {
   ASSERT_TRUE(platf::sanitize_process_environment());
   EXPECT_STREQ(std::getenv("QT_QPA_PLATFORMTHEME"), "gtk3");
   EXPECT_STREQ(std::getenv("WAYLAND_DISPLAY"), "wayland-test");
+}
+
+TEST(EncoderReenumeration, AnUnchangedGpuNeverAsksForAReprobe) {
+  // The startup probe already ran on this GPU; the first stream must not probe again.
+  EXPECT_FALSE(platf::needs_encoder_reenumeration());
+  EXPECT_FALSE(platf::needs_encoder_reenumeration());
+}
+
+namespace {
+  /**
+   * @brief Exit status of a child that installs the logout hook for @p display and then exit(1)s
+   *        the way Qt's xcb does when its X connection breaks.
+   */
+  int exit_status_after_toolkit_exit(const std::string &display) {
+    const pid_t pid = fork();
+    if (pid == 0) {
+      platf::exit_cleanly_when_display_lost(display, []() {
+        return false;
+      });
+      std::exit(1);
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  }
+}  // namespace
+
+TEST(DesktopLogout, ToolkitExitAfterTheDisplayIsGoneIsClean) {
+  // No X server listens on this number: the desktop session ended.
+  EXPECT_EQ(exit_status_after_toolkit_exit(":4093"), 0);
+}
+
+TEST(DesktopLogout, ToolkitExitWithTheDisplayStillUpKeepsItsFailure) {
+  if (std::system("command -v Xvfb >/dev/null") != 0) {
+    GTEST_SKIP() << "Xvfb not installed";
+  }
+  int fds[2];
+  ASSERT_EQ(pipe(fds), 0);
+  const pid_t xvfb = fork();
+  if (xvfb == 0) {
+    close(fds[0]);
+    const auto fd = std::to_string(fds[1]);
+    execlp("Xvfb", "Xvfb", "-displayfd", fd.c_str(), "-nolisten", "tcp", "-screen", "0", "64x64x24", nullptr);
+    _exit(127);
+  }
+  close(fds[1]);
+  char number[16] {};
+  const auto n = read(fds[0], number, sizeof(number) - 1);
+  close(fds[0]);
+  ASSERT_GT(n, 0) << "Xvfb didn't start";
+  const std::string display = ":" + std::string {number, static_cast<std::size_t>(n)}.substr(0, std::string {number}.find('\n'));
+
+  EXPECT_TRUE(platf::x_display_reachable(display));
+  EXPECT_EQ(exit_status_after_toolkit_exit(display), 1) << "a real failure still lets systemd restart Nova";
+
+  kill(xvfb, SIGTERM);
+  waitpid(xvfb, nullptr, 0);
+  EXPECT_FALSE(platf::x_display_reachable(display));
 }
 
 #endif  // __linux__

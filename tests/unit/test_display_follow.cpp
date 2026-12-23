@@ -158,6 +158,15 @@ TEST_F(DisplayFollowTest, RestoresOnlyWhenSwitched) {
   EXPECT_FALSE(fs::exists(marker));
 }
 
+TEST_F(DisplayFollowTest, ShutdownMidStreamRestoresTheDesktop) {
+  auto controller = make();
+  controller.on_stream_request("virtual", script, phone(), false, false);
+  EXPECT_TRUE(controller.end_now({}));
+  ASSERT_EQ(calls.size(), 2u);
+  EXPECT_EQ(calls[1].action, "restore");
+  EXPECT_FALSE(controller.active());
+}
+
 TEST_F(DisplayFollowTest, FailedSetIsNotActive) {
   auto controller = make(1);
   EXPECT_EQ(controller.on_stream_request("virtual", script, phone(), false, false), display_follow::outcome_e::failed);
@@ -546,6 +555,18 @@ TEST_F(DisplayFollowVirtualTest, MirrorQuitDuringTheLingerRestoresAtOnce) {
   EXPECT_TRUE(controller.end_now(script));
   ASSERT_EQ(calls.size(), 2u);
   EXPECT_EQ(calls[1].action, "restore");
+}
+
+TEST_F(DisplayFollowVirtualTest, ShutdownDuringAMirrorLingerRestoresTheDesktop) {
+  auto controller = make_virtual();
+  controller.on_stream_request("virtual", script, phone("mirror"), false, false, "headless_x");
+  controller.on_last_session_end(script, 30s);
+  EXPECT_TRUE(controller.end_now({})) << "Nova exiting: the caller has no script path at hand";
+  ASSERT_EQ(calls.size(), 2u);
+  EXPECT_EQ(calls[1].action, "restore");
+  EXPECT_EQ(calls[1].cmd, script) << "restored with the script that switched the display";
+  EXPECT_FALSE(controller.active());
+  EXPECT_FALSE(fs::exists(marker));
 }
 
 TEST_F(DisplayFollowVirtualTest, MirrorAfterALingeringVirtualDisplayStopsIt) {

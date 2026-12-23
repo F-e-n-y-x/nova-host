@@ -489,6 +489,28 @@ namespace config {
   std::unordered_map<std::string, std::string> parse_config(const std::string_view &file_content);
 
   /**
+   * @brief Whether a key is one of the fields the web UI only receives from getConfig (never a setting).
+   *
+   * Older web UIs saved them back into the file, which then warned on every start.
+   *
+   * @param key Config key.
+   * @return True for `username`, `platform`, `status` and `version`.
+   */
+  bool is_response_only_key(std::string_view key);
+
+  /**
+   * @brief Write new settings into the existing config text, keeping the owner's comments.
+   *
+   * A setting already in the file is updated in place, one missing from @p settings is
+   * dropped (back to its default), a new one is appended. Comments and blank lines stay.
+   *
+   * @param current The config file as it is.
+   * @param settings Every setting to keep, in the order to append new ones.
+   * @return The new file contents.
+   */
+  std::string merge_config(std::string_view current, const std::vector<std::pair<std::string, std::string>> &settings);
+
+  /**
    * @brief Persist a configuration option when the active file does not already define it.
    *
    * Existing text and comments are retained because the new setting is appended rather
