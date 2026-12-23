@@ -725,8 +725,11 @@ TEST_F(PairingSessionRegistryTest, RetryFromTheSameDeviceReplacesItsOldRequest) 
   EXPECT_NE(retry_id, old_id);
 
   // Same address and name with a fresh uniqueid (a reinstalled client): also a retry.
+  auto reinstalled = pending_session("phone-2", "Pixel 8", "192.0.2.10");
+  reinstalled.client.cert = "same-cert";
   std::string reinstall_id;
-  ASSERT_EQ(insert_pair_session(pending_session("phone-2", "Pixel 8", "192.0.2.10"), reinstall_id), pair_session_insert_e::ADDED);
+  ASSERT_EQ(insert_pair_session(std::move(reinstalled), reinstall_id), pair_session_insert_e::ADDED);
+  ASSERT_EQ(get_pending_pairings().size(), 1);
 
   // Same address, same certificate, new name and uniqueid: the same client again.
   auto renamed = pending_session("phone-3", "Renamed phone", "192.0.2.10");
@@ -753,7 +756,7 @@ TEST_F(PairingSessionRegistryTest, PendingSessionStorageIsBounded) {
   for (std::size_t index = 0; index < MAX_PENDING_PAIRING_SESSIONS; ++index) {
     std::string pairing_id;
     ASSERT_EQ(
-      insert_pair_session(pending_session(std::format("client-{}", index), "Client", "192.0.2.10"), pairing_id),
+      insert_pair_session(pending_session(std::format("client-{}", index), std::format("Client {}", index), "192.0.2.10"), pairing_id),
       pair_session_insert_e::ADDED
     );
     EXPECT_FALSE(pairing_id.empty());
@@ -829,7 +832,7 @@ TEST_F(PairingSessionRegistryTest, ConcurrentInsertionAndCancellationLeaveConsis
   for (std::size_t index = 0; index < session_count; ++index) {
     workers.emplace_back([index, &successful_cancellations]() {
       std::string pairing_id;
-      if (insert_pair_session(pending_session(std::format("concurrent-{}", index), "Client", "192.0.2.10"), pairing_id) == pair_session_insert_e::ADDED && cancel_pairing(pairing_id)) {
+      if (insert_pair_session(pending_session(std::format("concurrent-{}", index), std::format("Client {}", index), "192.0.2.10"), pairing_id) == pair_session_insert_e::ADDED && cancel_pairing(pairing_id)) {
         ++successful_cancellations;
       }
     });
@@ -923,13 +926,13 @@ TEST_F(PairingHttpHandlerTest, PendingRequestCarriesClientIdentity) {
   EXPECT_EQ(pending.front().name, "TestClient");
   EXPECT_EQ(pending.front().app, "Nebula");
   EXPECT_EQ(pending.front().form, "phone");
-  EXPECT_EQ(pending.front().suggested_name, "Nebula from Ayush's TestClient");
+  EXPECT_EQ(pending.front().suggested_name, "Nebula from TestClient");
   EXPECT_TRUE(cancel_pairing(pending.front().id));
   response.get();
   config::sunshine.username = original_username;
 }
 
-TEST_F(PairingHttpHandlerTest, StockMoonlightRequestGetsOwnerName) {
+TEST_F(PairingHttpHandlerTest, StockMoonlightRequestIsNamedAfterTheApp) {
   const auto original_username = config::sunshine.username;
   config::sunshine.username = "ayush";
   std::packaged_task<std::string()> request_task {[this]() {
@@ -947,7 +950,7 @@ TEST_F(PairingHttpHandlerTest, StockMoonlightRequestGetsOwnerName) {
   EXPECT_EQ(pending.front().name, "");
   EXPECT_EQ(pending.front().app, "Moonlight");
   EXPECT_EQ(pending.front().form, "");
-  EXPECT_EQ(pending.front().suggested_name, "Moonlight from Ayush's device");
+  EXPECT_EQ(pending.front().suggested_name, "Moonlight");
   EXPECT_TRUE(cancel_pairing(pending.front().id));
   response.get();
   config::sunshine.username = original_username;
@@ -983,7 +986,7 @@ TEST_F(PairingHttpHandlerTest, NebulaDev8PairRequestGetsASuggestedName) {
 }
 
 // A device named only by its model gets the Web UI user as the owner.
-TEST_F(PairingHttpHandlerTest, NebulaDev8ModelOnlyNameGetsTheOwner) {
+TEST_F(PairingHttpHandlerTest, NebulaDev8ModelOnlyNameStaysAsReported) {
   const auto original_username = config::sunshine.username;
   config::sunshine.username = "ayush";
   std::packaged_task<std::string()> request_task {[this]() {
@@ -1000,7 +1003,7 @@ TEST_F(PairingHttpHandlerTest, NebulaDev8ModelOnlyNameGetsTheOwner) {
   ASSERT_FALSE(wait_for_pending_pairing().empty());
   const auto pending = get_pending_pairings();
   ASSERT_EQ(pending.size(), 1);
-  EXPECT_EQ(pending.front().suggested_name, "Nebula from Ayush's Galaxy S25 Ultra");
+  EXPECT_EQ(pending.front().suggested_name, "Nebula from Galaxy S25 Ultra");
   EXPECT_EQ(pending.front().form, "tablet");
   EXPECT_TRUE(cancel_pairing(pending.front().id));
   response.get();
