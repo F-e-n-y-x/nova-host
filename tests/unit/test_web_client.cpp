@@ -14,6 +14,9 @@
 #include <memory>
 #include <string>
 #include <thread>
+#if defined(__linux__) || defined(__FreeBSD__)
+  #include <unistd.h>
+#endif
 
 // local includes
 #include <src/config.h>
@@ -89,6 +92,9 @@ TEST(WebClientTest, CommandLine) {
   EXPECT_EQ(after("--tls-cert"), "/c.pem");
   EXPECT_EQ(after("--tls-key"), "/k.pem");
   EXPECT_EQ(after("--state-dir"), "/home/u/.config/nova-host/web-client");
+#if defined(__linux__) || defined(__FreeBSD__)
+  EXPECT_EQ(after("--parent-pid"), std::to_string(::getpid()));
+#endif
 }
 
 TEST(WebClientTest, SetConfigLineReplacesAppendsAndKeepsTheRest) {
