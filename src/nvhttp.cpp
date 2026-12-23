@@ -842,24 +842,51 @@ namespace nvhttp {
   }
 
   /**
+   * @brief Answer a session's waiting client, fail its approval and drop it (session mutex held).
+   *
+   * @param it Session to drop.
+   * @param status_code GameStream status code for the waiting client.
+   * @param status_message Status message for the waiting client.
+   * @return Iterator past the dropped session.
+   */
+  auto drop_pair_session_unlocked(decltype(map_id_sess)::iterator it, const int status_code, const std::string &status_message) {
+    pt::ptree tree;
+    tree.put("root.paired", 0);
+    tree.put("root.<xmlattr>.status_code", status_code);
+    tree.put("root.<xmlattr>.status_message", status_message);
+    write_pairing_response(it->second, tree);
+    complete_pairing(it->second, false);
+    return map_id_sess.erase(it);
+  }
+
+  /**
    * @brief Expire stale pairing sessions while the session mutex is held.
    *
    * @param now Monotonic time used to evaluate session deadlines.
    */
   void expire_pair_sessions_unlocked(const std::chrono::steady_clock::time_point now) {
     for (auto it = map_id_sess.begin(); it != map_id_sess.end();) {
-      if (it->second.async_insert_pin.expires_at > now) {
-        ++it;
-        continue;
-      }
+      it = it->second.async_insert_pin.expires_at > now ? std::next(it) : drop_pair_session_unlocked(it, 408, "Pairing session expired");
+    }
+  }
 
-      pt::ptree tree;
-      tree.put("root.paired", 0);
-      tree.put("root.<xmlattr>.status_code", 408);
-      tree.put("root.<xmlattr>.status_message", "Pairing session expired");
-      write_pairing_response(it->second, tree);
-      complete_pairing(it->second, false);
-      it = map_id_sess.erase(it);
+  /**
+   * @brief Whether @p next is the device behind @p old starting over: same address, and the same
+   *        unique ID, certificate or device name.
+   */
+  bool is_pairing_retry(const pair_session_t &old, const pair_session_t &next) {
+    const auto &a = old.async_insert_pin;
+    const auto &b = next.async_insert_pin;
+    return a.address == b.address &&
+           (old.client.uniqueID == next.client.uniqueID ||
+            (!next.client.cert.empty() && old.client.cert == next.client.cert) ||
+            (!b.device_name.empty() && a.device_name == b.device_name));
+  }
+
+  void drop_pair_sessions_for_cert_unlocked(const std::string &cert, const std::string &except_id) {
+    for (auto it = map_id_sess.begin(); it != map_id_sess.end();) {
+      const bool same_device = !cert.empty() && it->second.client.cert == cert && it->second.async_insert_pin.id != except_id;
+      it = same_device ? drop_pair_session_unlocked(it, 409, "This device was paired with another request") : std::next(it);
     }
   }
 
@@ -869,6 +896,9 @@ namespace nvhttp {
     expire_pair_sessions_unlocked(now);
     pairing_id.clear();
 
+    for (auto it = map_id_sess.begin(); it != map_id_sess.end();) {
+      it = is_pairing_retry(it->second, sess) ? drop_pair_session_unlocked(it, 409, "Replaced by a newer pairing request from this device") : std::next(it);
+    }
     if (map_id_sess.contains(sess.client.uniqueID)) {
       return pair_session_insert_e::ALREADY_EXISTS;
     }
@@ -943,22 +973,6 @@ namespace nvhttp {
       return out;
     }
 
-    /**
-     * @brief Whether @p name already names its owner ("Ayush's S25", "Ayush’s S25", "James' TV").
-     */
-    bool has_possessive(std::string_view name) {
-      for (const std::string_view mark : {"'s"sv, "\xE2\x80\x99s"sv, "s'"sv, "s\xE2\x80\x99"sv}) {
-        for (auto pos = name.find(mark); pos != std::string_view::npos; pos = name.find(mark, pos + 1)) {
-          const auto after = pos + mark.size();
-          const bool word_before = pos > 0 && name[pos - 1] != ' ';
-          const bool word_end = after == name.size() || name[after] == ' ';
-          if (word_before && word_end) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
   }  // namespace
 
   std::string clean_pairing_label(const std::string_view value, const std::size_t max_bytes) {
@@ -1033,16 +1047,12 @@ namespace nvhttp {
     return {};
   }
 
-  std::string suggest_pairing_name(const std::string_view app_in, const std::string_view device_in, const std::string_view owner_in) {
+  std::string suggest_pairing_name(const std::string_view app_in, const std::string_view device_in) {
     auto app = clean_pairing_label(app_in, 32);
     if (app.empty()) {
       app = "Moonlight";
     }
     const auto device = clean_pairing_label(device_in);
-    auto owner = clean_pairing_label(owner_in, 32);
-    if (!owner.empty()) {
-      owner[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(owner[0])));
-    }
 
     std::string name;
     const auto lower_device = ascii_lower(device);
@@ -1050,12 +1060,8 @@ namespace nvhttp {
     if (!device.empty() && lower_device.starts_with(lower_app) &&
         (lower_device.size() == lower_app.size() || lower_device[lower_app.size()] == ' ')) {
       name = device;  // The client already named itself ("Nebula from ...").
-    } else if (!device.empty() && (has_possessive(device) || owner.empty())) {
-      name = std::format("{} from {}", app, device);
     } else if (!device.empty()) {
-      name = std::format("{} from {}'s {}", app, owner, device);
-    } else if (!owner.empty()) {
-      name = std::format("{} from {}'s device", app, owner);
+      name = std::format("{} from {}", app, device);
     } else {
       name = app;
     }
@@ -1097,7 +1103,7 @@ namespace nvhttp {
         .address = sess->async_insert_pin.address,
         .app = sess->async_insert_pin.app,
         .form = sess->async_insert_pin.form,
-        .suggested_name = suggest_pairing_name(sess->async_insert_pin.app, sess->async_insert_pin.device_name, config::sunshine.username),
+        .suggested_name = suggest_pairing_name(sess->async_insert_pin.app, sess->async_insert_pin.device_name),
       });
     }
     return result;
@@ -1540,7 +1546,12 @@ namespace nvhttp {
       serverchallengeresp(sess_it->second, tree, encrypted_response);
     } else if (it = args.find("clientpairingsecret"); it != std::end(args)) {
       auto pairingsecret = util::from_hex_vec(it->second, true);
+      const auto cert = sess_it->second.client.cert;
       clientpairingsecret(sess_it->second, tree, pairingsecret);
+      if (tree.get("root.paired", 0) == 1) {
+        // Requests it left behind (say, over another address) would keep asking for a PIN.
+        drop_pair_sessions_for_cert_unlocked(cert, sess_it->second.async_insert_pin.id);
+      }
       pairing_complete = true;
     } else {
       fail_pair(sess_it->second, tree, "Invalid pairing request");

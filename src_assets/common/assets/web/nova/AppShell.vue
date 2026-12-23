@@ -17,7 +17,7 @@ import NvCommandPalette from './components/NvCommandPalette.vue'
 import NvLiveStrip from './components/NvLiveStrip.vue'
 import NvToastHost from './components/NvToastHost.vue'
 import Notification from '../Notification.vue'
-import { fetchJson, getConfig, logout } from './api'
+import { fetchJson, getConfig, logout, getHostInfo } from './api'
 import { useLiveSession } from './live'
 import { openPalette, palette } from './search'
 import { getThemePreference, setThemePreference } from '../theme'
@@ -151,8 +151,8 @@ onMounted(async () => {
   try {
     const config = await getConfig()
     username.value = config.username || ''
-    hostName.value = config.sunshine_name || ''
     reachable.value = true
+    hostName.value = config.sunshine_name || (await getHostInfo()).name || ''
   } catch {
     reachable.value = false
   }

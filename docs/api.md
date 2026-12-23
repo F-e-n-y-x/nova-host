@@ -73,6 +73,9 @@ curl -u user:pass -H "X-CSRF-Token: your_token_here" \
 ## POST /api/config
 @copydoc confighttp::saveConfig()
 
+## POST /api/config/apply
+@copydoc confighttp::applyConfig()
+
 ## GET /api/covers/{index}
 @copydoc confighttp::getCover()
 

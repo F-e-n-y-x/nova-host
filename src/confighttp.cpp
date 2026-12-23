@@ -1310,6 +1310,22 @@ namespace confighttp {
   }
 
   /**
+   * @brief Get the Nova icon every page links to.
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   */
+  void getNovaIcon(const resp_https_t &response, const req_https_t &request) {
+    print_req(request);
+
+    std::ifstream in(WEB_DIR "images/nova.svg", std::ios::binary);
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "image/svg+xml");
+    headers.emplace("X-Frame-Options", "DENY");
+    headers.emplace("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none';");
+    response->write(SimpleWeb::StatusCode::success_ok, in, headers);
+  }
+
+  /**
    * @brief Get the Sunshine logo image.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
@@ -2429,6 +2445,58 @@ namespace confighttp {
   }
 
   /**
+   * @brief Apply just-saved settings to the running host where that works without a restart.
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   *
+   * The body holds the settings that changed, with their new values (a setting put back to its
+   * default carries the default). The response lists which ones were applied and which wait
+   * for a restart: `{"status": true, "applied": ["max_bitrate"], "restart": ["port"]}`.
+   *
+   * @api_examples{/api/config/apply|:| POST|:| {"max_bitrate":"40000","port":"47989"}}
+   */
+  void applyConfig(const resp_https_t &response, const req_https_t &request) {
+    if (!check_content_type(response, request, "application/json")) {
+      return;
+    }
+    if (!authenticate(response, request)) {
+      return;
+    }
+    if (!validate_csrf_token(response, request, get_client_id(request))) {
+      return;
+    }
+    print_req(request);
+
+    try {
+      std::stringstream ss;
+      ss << request->content.rdbuf();
+      const auto input_tree = nlohmann::json::parse(ss);
+      if (!input_tree.is_object()) {
+        bad_request(response, request, "Expected an object of settings");
+        return;
+      }
+      std::unordered_map<std::string, std::string> vars;
+      for (const auto &[k, v] : input_tree.items()) {
+        vars[k] = v.is_string() ? v.get<std::string>() : v.dump();
+      }
+      const auto restart = config::apply_live(vars);
+      nlohmann::json output_tree;
+      output_tree["status"] = true;
+      output_tree["restart"] = restart;
+      output_tree["applied"] = nlohmann::json::array();
+      for (const auto &[k, _] : vars) {
+        if (std::ranges::find(restart, k) == restart.end()) {
+          output_tree["applied"].push_back(k);
+        }
+      }
+      send_response(response, output_tree);
+    } catch (std::exception &e) {
+      BOOST_LOG(warning) << "ApplyConfig: "sv << e.what();
+      bad_request(response, request, e.what());
+    }
+  }
+
+  /**
    * @brief Get an application's image.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
@@ -2645,6 +2713,8 @@ namespace confighttp {
         if (config::sunshine.username.empty() || (boost::iequals(username, config::sunshine.username) && web_session::equal_ct(hash, config::sunshine.password))) {
           if (newPassword.empty() || newPassword != confirmPassword) {
             errors.emplace_back("Password Mismatch");
+          } else if (newPassword.size() < 8) {
+            errors.emplace_back("Password must be at least 8 characters");
           } else {
             const auto previous = request_session(request);
             http::save_user_creds(config::sunshine.credentials_file, newUsername, newPassword);
@@ -4085,6 +4155,23 @@ namespace confighttp {
 
 
   /**
+   * @brief Game launchers installed on this PC, so Add games offers only those (Steam first).
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   *
+   * The response is `{"status": true, "sources": [{"id": "steam", "installed": true, "games": 12}, ...]}`.
+   *
+   * @api_examples{/api/library/sources|:| GET|:| null}
+   */
+  void getLibrarySources(const resp_https_t &response, const req_https_t &request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+    print_req(request);
+    send_response(response, {{"status", true}, {"sources", library::installed_sources(library::current_settings().home)}});
+  }
+
+  /**
    * @brief Search store matches and artwork for a game ("Change match" / "Choose artwork").
    * @param response The HTTP response object.
    * @param request The HTTP request object.
@@ -4341,12 +4428,14 @@ namespace confighttp {
     server.resource["^/api/sessions/history$"]["GET"] = getSessionHistory;
     server.resource["^/api/config$"]["GET"] = getConfig;
     server.resource["^/api/config$"]["POST"] = saveConfig;
+    server.resource["^/api/config/apply$"]["POST"] = applyConfig;
     server.resource["^/api/configLocale$"]["GET"] = getLocale;
     server.resource["^/api/covers/([0-9]+)$"]["GET"] = getCover;
     server.resource["^/api/covers/upload$"]["POST"] = uploadCover;
     // Nova game library
     server.resource["^/api/covers/([0-9]+)/(poster|hero|logo|icon|background)$"]["GET"] = getAppArt;
     server.resource["^/api/library/scan$"]["POST"] = postLibraryScan;
+    server.resource["^/api/library/sources$"]["GET"] = getLibrarySources;
     server.resource["^/api/library/jobs/([0-9a-f]{16})$"]["GET"] = getLibraryJob;
     server.resource["^/api/library/scan/([0-9a-f]{16})$"]["GET"] = getLibraryJob;
     server.resource["^/api/library/import$"]["POST"] = postLibraryImport;
@@ -4396,6 +4485,7 @@ namespace confighttp {
 
     // static/dynamic resources
     server.resource["^/images/sunshine.ico$"]["GET"] = getFaviconImage;
+    server.resource["^/images/nova.svg$"]["GET"] = getNovaIcon;
     server.resource["^/images/logo-sunshine-45.png$"]["GET"] = getSunshineLogoImage;
     server.resource["^/assets\\/.+$"]["GET"] = getAsset;
 

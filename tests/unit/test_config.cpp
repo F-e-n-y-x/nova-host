@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <string>
 #include <utility>
+#include <vector>
 
 // local includes
 #include <src/config.h>
@@ -123,6 +124,25 @@ TEST_F(ConfigPersistenceTest, SelectsAllDriversOnlyForLicensedUsersWithoutAPrefe
 
   EXPECT_FALSE(config::select_all_gamepad_drivers_if_licensed(true));
   EXPECT_EQ(file_handler::read_file(config_file().string().c_str()), "gamepad_driver = all\n");
+}
+
+TEST(ConfigApplyLive, AppliesOnOffAndNumbersAndReturnsTheRest) {
+  const auto bitrate = config::video.max_bitrate;
+  const auto clipboard = config::input.clipboard_sync;
+  const auto name = config::nvhttp.sunshine_name;
+
+  const auto restart = config::apply_live({{"max_bitrate", "12345"}, {"clipboard_sync", "disabled"}, {"sunshine_name", "Changed"}, {"port", "50000"}});
+
+  EXPECT_EQ(config::video.max_bitrate, 12345);
+  EXPECT_FALSE(config::input.clipboard_sync);
+  EXPECT_EQ(config::nvhttp.sunshine_name, name) << "strings wait for a restart";
+  EXPECT_EQ(restart, (std::vector<std::string> {"port", "sunshine_name"}));
+
+  config::apply_live({{"clipboard_sync", "enabled"}});
+  EXPECT_TRUE(config::input.clipboard_sync);
+
+  config::video.max_bitrate = bitrate;
+  config::input.clipboard_sync = clipboard;
 }
 
 TEST(ConfigParse, DropsKeysTheWebUiOnlyReceives) {

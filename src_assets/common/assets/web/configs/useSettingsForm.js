@@ -1,6 +1,7 @@
 /**
  * @file State for the Settings page: loads /api/config (and the log, to know which
- * encoders the host found), keeps a working copy and the last saved copy, and saves.
+ * encoders the host found), keeps a working copy and the last saved copy, and saves. Saving
+ * also applies what the running host can take live; the rest waits in `restartKeys`.
  */
 import { computed, ref, shallowRef } from 'vue'
 import { fetchJson, getConfig, postJson } from '../nova/api.js'
@@ -9,7 +10,7 @@ import { applyRules } from './settings_schema.js'
 import { apiFetch } from '../fetch_utils.js'
 import { hostEncoders, useHostProbes } from './hostProbes.js'
 import {
-  DEFAULTS, allOptionKeys, buildSavePayload, changedKeys, clone, optionApplies, prepareConfig, validateOption,
+  DEFAULTS, allOptionKeys, applyPayload, buildSavePayload, changedKeys, clone, optionApplies, prepareConfig, validateOption,
 } from './settings_model.js'
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -26,7 +27,8 @@ export function useSettingsForm() {
   const loadError = shallowRef(null)
   const saving = shallowRef(false)
   const restarting = shallowRef(false)
-  const needsRestart = shallowRef(false)
+  /** Saved settings that only take effect after a restart. */
+  const restartKeys = shallowRef([])
   // Errors show once a field has been left (blur) or a save was attempted.
   const touched = ref(new Set())
   const submitted = shallowRef(false)
@@ -110,24 +112,33 @@ export function useSettingsForm() {
   }
 
   /**
-   * Save the configuration.
+   * Save the configuration, then apply the changed settings the running host can take live.
+   * Settings it can't (or every one, on a host without /api/config/apply) join `restartKeys`.
    *
    * @returns {Promise<boolean>} True when the host accepted it; false when a setting is invalid
-   *          (all errors are then shown). Throws when the request fails.
+   *          (all errors are then shown). Throws when saving fails.
    */
-  async function save({ restartLater = true } = {}) {
+  async function save() {
     if (Object.keys(errors.value).length) {
       submitted.value = true
       return false
     }
     saving.value = true
     try {
+      const changed = dirtyKeys.value
       await postJson('./api/config', buildSavePayload(config.value))
       saved.value = clone(config.value)
       getConfig(true).catch(() => null)
-      if (restartLater) needsRestart.value = true
       touched.value = new Set()
       submitted.value = false
+      let restart = changed
+      try {
+        const result = await postJson('./api/config/apply', applyPayload(changed, config.value))
+        if (Array.isArray(result?.restart)) restart = result.restart
+      } catch {
+        // Saved, but this host can't apply anything live: it all waits for a restart.
+      }
+      restartKeys.value = [...new Set([...restartKeys.value, ...restart])]
       return true
     } finally {
       saving.value = false
@@ -141,7 +152,6 @@ export function useSettingsForm() {
    */
   async function restart() {
     restarting.value = true
-    needsRestart.value = false
     // The host drops the connection while restarting, so a failed response is expected.
     await apiFetch('./api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' } }).catch(() => null)
     const deadline = Date.now() + 45000
@@ -150,6 +160,7 @@ export function useSettingsForm() {
       try {
         await fetchJson('./api/config')
         restarting.value = false
+        restartKeys.value = []
         return true
       } catch {
         await wait(1500)
@@ -159,20 +170,8 @@ export function useSettingsForm() {
     return false
   }
 
-  /**
-   * Save, then restart the host so the new settings apply.
-   *
-   * @returns {Promise<boolean|null>} True when saved and back up, false when the restart timed
-   *          out, null when saving failed validation.
-   */
-  async function saveAndRestart() {
-    const ok = await save({ restartLater: false })
-    if (!ok) return null
-    return restart()
-  }
-
   return {
-    config, platform, detectedEncoders, loading, loadError, saving, restarting, needsRestart,
-    dirtyKeys, errors, visibleErrors, touch, load, setValue, resetValue, discard, save, saveAndRestart, restart,
+    config, platform, detectedEncoders, loading, loadError, saving, restarting, restartKeys,
+    dirtyKeys, errors, visibleErrors, touch, load, setValue, resetValue, discard, save, restart,
   }
 }

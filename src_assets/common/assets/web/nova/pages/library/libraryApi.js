@@ -44,6 +44,23 @@ export async function probeLibraryApi(fetcher = apiFetch) {
 }
 
 /**
+ * Game launchers installed on the host.
+ *
+ * @param {typeof fetch} [fetcher] Fetch function (tests).
+ * @returns {Promise<Array<{id: string, installed: boolean, games?: number}>|null>} Launchers, Steam first; null when
+ *   the host can't tell.
+ */
+export async function getInstalledSources(fetcher = apiFetch) {
+  try {
+    const response = await fetcher('./api/library/sources')
+    const data = response.ok ? await response.json() : null
+    return Array.isArray(data?.sources) ? data.sources : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Start a scan.
  *
  * @param {'folder'|'lutris'|'steam'|'heroic'} source Where to look.

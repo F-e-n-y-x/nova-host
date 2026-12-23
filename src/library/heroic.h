@@ -44,4 +44,12 @@ namespace library::heroic {
    */
   scan_result_t scan(const std::filesystem::path &home);
 
+  /**
+   * @brief Whether Heroic is installed (natively or as a Flatpak).
+   *
+   * @param home Home directory of the user running Nova.
+   * @return True when scan() would find a Heroic config folder.
+   */
+  bool installed(const std::filesystem::path &home);
+
 }  // namespace library::heroic

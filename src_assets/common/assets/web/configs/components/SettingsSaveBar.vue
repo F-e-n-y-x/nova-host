@@ -1,11 +1,12 @@
 <script setup>
 /**
- * Sticky bar at the bottom of the Settings page. With unsaved changes it offers Discard,
- * Save and Save and restart; after a save without restart it offers Restart now.
+ * Sticky bar at the bottom of the Settings page. With unsaved changes it offers Discard and
+ * Save. When saved settings need a restart it names them and offers Restart now.
  *
- * Props: count (unsaved changes), errorCount (errors currently shown), saving, restarting, needsRestart.
+ * Props: count (unsaved changes), errorCount (errors currently shown), saving, restarting,
+ *        restartNames (labels of saved settings that wait for a restart).
  * Save stays enabled with errors: pressing it shows every error and focuses the first.
- * Emits: discard, save, save-restart, restart, dismiss.
+ * Emits: discard, save, restart, dismiss.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -16,20 +17,24 @@ const props = defineProps({
   errorCount: { type: Number, default: 0 },
   saving: { type: Boolean, default: false },
   restarting: { type: Boolean, default: false },
-  needsRestart: { type: Boolean, default: false },
+  restartNames: { type: Array, default: () => [] },
 })
-defineEmits(['discard', 'save', 'save-restart', 'restart', 'dismiss'])
+defineEmits(['discard', 'save', 'restart', 'dismiss'])
 const { t } = useI18n()
 
 const mode = computed(() => {
   if (props.restarting) return 'restarting'
   if (props.count > 0) return 'dirty'
-  if (props.needsRestart) return 'restart'
+  if (props.restartNames.length) return 'restart'
   return null
 })
 const message = computed(() => {
   if (mode.value === 'restarting') return t('nova.settings.restarting')
-  if (mode.value === 'restart') return t('nova.settings.saved_restart')
+  if (mode.value === 'restart') {
+    const names = props.restartNames
+    const shown = names.length > 3 ? [...names.slice(0, 2), t('nova.settings.n_more', { n: names.length - 2 })] : names
+    return t('nova.settings.saved_restart', { names: shown.join(', ') }, names.length)
+  }
   if (props.errorCount > 0) return t('nova.settings.fix_errors', { n: props.errorCount }, props.errorCount)
   return t('nova.settings.unsaved', { n: props.count }, props.count)
 })
@@ -43,10 +48,7 @@ const message = computed(() => {
     </p>
     <div v-if="mode === 'dirty'" class="nv-savebar__actions">
       <NvButton :disabled="saving" @click="$emit('discard')">{{ t('nova.settings.discard') }}</NvButton>
-      <NvButton :loading="saving" @click="$emit('save')">{{ t('_common.save') }}</NvButton>
-      <NvButton variant="primary" :disabled="saving" @click="$emit('save-restart')">
-        {{ t('nova.settings.save_restart') }}
-      </NvButton>
+      <NvButton variant="primary" :loading="saving" @click="$emit('save')">{{ t('_common.save') }}</NvButton>
     </div>
     <div v-else-if="mode === 'restart'" class="nv-savebar__actions">
       <NvButton @click="$emit('dismiss')">{{ t('nova.settings.later') }}</NvButton>

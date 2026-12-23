@@ -30,6 +30,7 @@
 #include "src/nova_compat.h"
 #include "src/platform/common.h"
 #include "src/process.h"
+#include "src/secure_files.h"
 #include "steam.h"
 #include "title.h"
 #include "url_fetch.h"
@@ -514,12 +515,7 @@ namespace library {
           if (std::ranges::any_of(added, [](bool b) {
                 return b;
               })) {
-            const auto tmp = settings.apps_file.string() + ".tmp";
-            {
-              std::ofstream out(tmp, std::ios::trunc);
-              out << tree.dump(4);
-            }
-            fs::rename(tmp, settings.apps_file);
+            secure_files::write_private(settings.apps_file, tree.dump(4));
             proc::refresh(settings.apps_file.string());
           }
         }
@@ -611,12 +607,7 @@ namespace library {
             applied.push_back(to_string(kind));
           }
           if (!stored.empty()) {
-            const auto tmp = settings.apps_file.string() + ".tmp";
-            {
-              std::ofstream out(tmp, std::ios::trunc);
-              out << tree.dump(4);
-            }
-            fs::rename(tmp, settings.apps_file);
+            secure_files::write_private(settings.apps_file, tree.dump(4));
             proc::refresh(settings.apps_file.string());
           }
         }
@@ -705,17 +696,7 @@ namespace library {
       return std::nullopt;
     }
     edit(tree["apps"][index]);
-    const auto tmp = path.string() + ".tmp";
-    {
-      std::ofstream out(tmp, std::ios::trunc);
-      out << tree.dump(4);
-      if (!out) {
-        return std::nullopt;
-      }
-    }
-    std::error_code ec;
-    fs::rename(tmp, path, ec);
-    if (ec) {
+    if (!secure_files::write_private(path, tree.dump(4))) {
       return std::nullopt;
     }
     proc::refresh(path.string());
@@ -752,6 +733,19 @@ namespace library {
       return "\"" + wrapper + "\" {exe}";
     }
     return resolve_windows_launcher(std::string {});
+  }
+
+  nlohmann::json installed_sources(const fs::path &home) {
+    const bool has_steam = !steam::find_roots(home).empty();
+    nlohmann::json steam_entry {{"id", "steam"}, {"installed", has_steam}};
+    if (has_steam) {
+      steam_entry["games"] = steam::scan(home).games.size();
+    }
+    return nlohmann::json::array({
+      steam_entry,
+      {{"id", "lutris"}, {"installed", lutris::installed(home)}},
+      {{"id", "heroic"}, {"installed", heroic::installed(home)}},
+    });
   }
 
   settings_t current_settings() {
@@ -945,12 +939,7 @@ namespace library {
             app.erase(kind == art_kind_e::poster ? "image-path" : "nova-" + std::string(to_string(kind)));
             cleared = true;
           }
-          const auto tmp = settings.apps_file.string() + ".tmp";
-          {
-            std::ofstream out(tmp, std::ios::trunc);
-            out << tree.dump(4);
-          }
-          fs::rename(tmp, settings.apps_file);
+          secure_files::write_private(settings.apps_file, tree.dump(4));
           proc::refresh(settings.apps_file.string());
         }
         std::scoped_lock lock(job->mutex);

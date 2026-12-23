@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <fstream>
 #include <random>
@@ -110,6 +111,19 @@ namespace library::lutris {
     return result;
   }
 
+  namespace {
+    constexpr std::array native_launchers {"/usr/games/lutris", "/usr/bin/lutris", "/usr/local/bin/lutris"};
+    constexpr auto flatpak_dir = ".var/app/net.lutris.Lutris";
+  }  // namespace
+
+  bool installed(const fs::path &home) {
+    std::error_code ec;
+    return std::ranges::any_of(native_launchers, [&](const char *p) {
+             return fs::exists(p, ec);
+           }) ||
+           fs::is_directory(home / flatpak_dir, ec);
+  }
+
   scan_result_t scan(const fs::path &home) {
     std::error_code ec;
     std::vector<std::string> command;
@@ -117,14 +131,14 @@ namespace library::lutris {
     fs::path data_dir = home / ".local/share/lutris";
     fs::path icons_dir = home / ".local/share/icons/hicolor/128x128/apps";
 
-    for (const auto *candidate : {"/usr/games/lutris", "/usr/bin/lutris", "/usr/local/bin/lutris"}) {
+    for (const auto *candidate : native_launchers) {
       if (fs::exists(candidate, ec)) {
         launcher = candidate;
         command = {candidate};
         break;
       }
     }
-    if (launcher.empty() && fs::is_directory(home / ".var/app/net.lutris.Lutris", ec)) {
+    if (launcher.empty() && fs::is_directory(home / flatpak_dir, ec)) {
       launcher = "flatpak run net.lutris.Lutris";
       command = {"/usr/bin/flatpak", "run", "net.lutris.Lutris"};
       data_dir = home / ".var/app/net.lutris.Lutris/data/lutris";

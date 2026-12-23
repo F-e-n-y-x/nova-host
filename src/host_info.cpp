@@ -8,6 +8,7 @@
 
 // standard includes
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -16,6 +17,10 @@
 
 // platform includes
 #ifndef _WIN32
+  #include <arpa/inet.h>
+  #include <ifaddrs.h>
+  #include <net/if.h>
+  #include <netinet/in.h>
   #include <sys/utsname.h>
   #include <unistd.h>
 #endif
@@ -23,13 +28,16 @@
 // lib includes
 #include "boost_process_compat.h"
 
+#include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/host_name.hpp>
+#include <boost/asio/ip/network_v4.hpp>
 
 // local includes
 #include "config.h"
 #include "host_commands.h"
 #include "host_power.h"
 #include "logging.h"
+#include "network.h"
 #include "process.h"
 #include "secure_files.h"
 #include "video.h"
@@ -55,6 +63,29 @@ using namespace std::literals;
 namespace host_info {
   namespace {
     const auto process_start = std::chrono::steady_clock::now();  ///< Approximate process start for `uptime_s`.
+
+    /**
+     * @brief (interface, IPv4 address) of every interface that is up.
+     */
+    std::vector<std::pair<std::string, std::string>> interface_addresses() {
+      std::vector<std::pair<std::string, std::string>> out;
+#ifndef _WIN32
+      ifaddrs *list = nullptr;
+      if (getifaddrs(&list) != 0) {
+        return out;
+      }
+      for (auto *it = list; it; it = it->ifa_next) {
+        if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET || !(it->ifa_flags & IFF_UP)) {
+          continue;
+        }
+        char text[INET_ADDRSTRLEN] {};
+        inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in *>(it->ifa_addr)->sin_addr, text, sizeof(text));
+        out.emplace_back(it->ifa_name, text);
+      }
+      freeifaddrs(list);
+#endif
+      return out;
+    }
 
     /**
      * @brief Small time-based cache for values that are cheap to keep but not free to compute.
@@ -373,6 +404,11 @@ namespace host_info {
         check.detail = "Nova couldn't open a video encoder, so devices can't stream yet.";
         check.fix_kind = fix_kind_e::setting;
         check.fix_value = "encoder";
+      } else if (probes.encoder_name == "software" && probes.encoder_setting == "software") {
+        check.title = "Encoding on the CPU";
+        check.detail = "You chose the software encoder, so streams use more CPU than a GPU encoder would.";
+        check.fix_kind = fix_kind_e::setting;
+        check.fix_value = "encoder";
       } else if (probes.encoder_name == "software") {
         check.status = health_status_e::warn;
         check.title = "Encoding on the CPU";
@@ -540,9 +576,9 @@ namespace host_info {
         .id = "private-files",
         .status = health_status_e::warn,
         .title = "Private files are readable by other users",
-        .detail = std::format("{} and {} more are not owner-only; Nova tightens them at start-up.", probes.exposed_files.front(), probes.exposed_files.size() - 1),
-        .fix_kind = fix_kind_e::command,
-        .fix_value = "systemctl --user restart app-io.github.f_e_n_y_x.NovaHost.service",
+        .detail = probes.exposed_files.size() == 1 ?
+                    std::format("{} isn't owner-only and Nova couldn't change it; check who owns it.", probes.exposed_files.front()) :
+                    std::format("{} and {} more aren't owner-only and Nova couldn't change them; check who owns them.", probes.exposed_files.front(), probes.exposed_files.size() - 1),
       });
     }
 
@@ -566,6 +602,7 @@ namespace host_info {
     const auto encoder = video::get_encoder_summary();
     probes.encoder_probed = encoder.probed;
     probes.encoder_name = encoder.name;
+    probes.encoder_setting = config::video.encoder;
     probes.capture_method = platf::capture_backend_name(encoder.mem_type);
     probes.zero_copy = zero_copy_for(probes.capture_method, encoder.mem_type);
     probes.window_system = platf::window_system_name();
@@ -614,8 +651,10 @@ namespace host_info {
       probes.can_suspend = host_power::can_suspend();
     }
 #endif
+    // Files rewritten since start-up (stats, history) can come back with the default umask:
+    // tighten them again and only report what can't be fixed.
     for (const auto &path : secure_files::private_paths()) {
-      if (secure_files::is_exposed(path)) {
+      if (secure_files::is_exposed(path) && (!secure_files::restrict(path) || secure_files::is_exposed(path))) {
         probes.exposed_files.push_back(path.filename().string());
       }
     }
@@ -692,7 +731,30 @@ namespace host_info {
       {"zero_copy", zero_copy ? nlohmann::json(*zero_copy) : nlohmann::json(nullptr)},
     };
     info["uptime_s"] = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - process_start).count();
+    info["addresses"] = pair_addresses_json(interface_addresses());
     return info;
+  }
+
+  nlohmann::json pair_addresses_json(const std::vector<std::pair<std::string, std::string>> &interfaces) {
+    const auto tailscale = boost::asio::ip::make_network_v4("100.64.0.0/10");
+    nlohmann::json lan = nlohmann::json::array();
+    nlohmann::json tailnet = nlohmann::json::array();
+    for (const auto &[name, ip] : interfaces) {
+      boost::system::error_code ec;
+      const auto address = boost::asio::ip::make_address(ip, ec);
+      if (ec || !address.is_v4() || net::from_address(ip) != net::LAN || address.to_v4().is_link_local()) {
+        continue;
+      }
+      if (name.starts_with("tailscale") || tailscale.hosts().find(address.to_v4()) != tailscale.hosts().end()) {
+        tailnet.push_back({{"address", ip}, {"kind", "tailscale"}});
+      } else if (!std::ranges::any_of(std::array {"docker"sv, "br-"sv, "veth"sv, "virbr"sv, "lxc"sv, "lxdbr"sv, "cni"sv, "podman"sv, "vmnet"sv, "vboxnet"sv}, [&name](const auto prefix) {
+                   return name.starts_with(prefix);
+                 })) {
+        lan.push_back({{"address", ip}, {"kind", "lan"}});
+      }
+    }
+    lan.insert(lan.end(), tailnet.begin(), tailnet.end());
+    return lan;
   }
 
   nlohmann::json displays_json(const std::vector<platf::capture_output_t> &outputs) {

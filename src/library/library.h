@@ -45,6 +45,16 @@ namespace library {
   settings_t current_settings();
 
   /**
+   * @brief Game launchers installed for this user, for the Add games sheet.
+   *
+   * Cheap: reads folders only (Lutris isn't started). Steam also reports how many games it has.
+   *
+   * @param home Home directory of the user Nova runs as.
+   * @return `[{"id": "steam", "installed": true, "games": 12}, {"id": "lutris", "installed": false}, ...]`, Steam first.
+   */
+  nlohmann::json installed_sources(const std::filesystem::path &home);
+
+  /**
    * @brief Pick the command template used to start Windows games.
    *
    * @param configured Value of the `windows_exe_launcher` option; used when not empty.

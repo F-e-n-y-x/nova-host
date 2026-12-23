@@ -1,7 +1,7 @@
 <script setup>
 /**
  * The input for one simple setting (switch, segmented control, select, number, text,
- * secret or path), chosen from the option's schema entry. Options with a `picker` show the
+ * or secret), chosen from the option's schema entry. Options with a `picker` show the
  * host's list (displays, audio sinks) as a select when the host provides it.
  *
  * v-model: the option's raw value (keeps the config file's own spelling, e.g. "enabled").
@@ -15,7 +15,6 @@ import NvSegmentedControl from '../../nova/components/NvSegmentedControl.vue'
 import NvSelect from '../../nova/components/NvSelect.vue'
 import NvSwitch from '../../nova/components/NvSwitch.vue'
 import NvTextField from '../../nova/components/NvTextField.vue'
-import PathField from './PathField.vue'
 import { OPTIONS, isOn } from '../settings_schema.js'
 import { DEFAULTS, SECRET_MASK, boolRepresentation } from '../settings_model.js'
 import { pickerChoices, useHostProbes } from '../hostProbes.js'
@@ -97,8 +96,6 @@ const textValue = computed({
                    autocomplete="off" spellcheck="false" :error="error" />
       <p v-if="secretStored" class="nv-cfg-control__note">{{ t('nova.settings.secret_stored') }}</p>
     </template>
-    <PathField v-else-if="option.type === 'path'" v-model="textValue" :label="label" :placeholder="placeholder"
-               :error="error" />
     <NvTextField v-else v-model="textValue" :label="label" hide-label :placeholder="placeholder"
                  :mono="!!option.mono" :error="error" />
   </div>
@@ -107,8 +104,7 @@ const textValue = computed({
 <style>
 @layer components {
   .nv-cfg-control--text,
-  .nv-cfg-control--secret,
-  .nv-cfg-control--path {
+  .nv-cfg-control--secret {
     width: 320px;
   }
 
@@ -133,7 +129,6 @@ const textValue = computed({
     .nv-cfg-control--secret,
     .nv-cfg-control--picker,
     .nv-cfg-control--picker .nv-field,
-    .nv-cfg-control--path,
     .nv-cfg-control--choice,
     .nv-cfg-control--choice .nv-field {
       width: 100%;

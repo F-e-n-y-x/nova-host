@@ -259,6 +259,24 @@ describe('Add games sheet', () => {
     expect(calls.some((c) => c.url === './api/library/scan')).toBe(false)
   })
 
+  it('puts the launchers this PC has first and says which are missing', async () => {
+    const w = mountSheet()
+    const base = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => (url === './api/library/sources'
+      ? json({ status: true, sources: [{ id: 'steam', installed: true, games: 12 }, { id: 'lutris', installed: false }, { id: 'heroic', installed: true }] })
+      : base(url, options))))
+    await w.setProps({ open: true })
+    await flushPromises()
+    const rows = [...document.querySelectorAll('.nv-addgames__source')].map((r) => r.textContent)
+    expect(rows).toHaveLength(4)
+    expect(rows[0]).toContain('12 installed games found.')
+    expect(rows[0]).toContain('Import')
+    expect(rows[1]).toContain('Heroic')
+    expect(rows[2]).toContain('Scan')
+    expect(rows[3]).toContain('Lutris')
+    expect(document.querySelectorAll('.nv-addgames__source')[3].querySelector('button')).toBeNull()
+  })
+
   it('scans, reviews with confidence and duplicates, and imports the selection', async () => {
     const w = mountSheet()
     await w.setProps({ open: true })

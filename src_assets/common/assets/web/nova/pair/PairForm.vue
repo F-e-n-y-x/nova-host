@@ -1,12 +1,12 @@
 <script setup>
 /**
- * Pair card: approve a waiting pairing request with the PIN the device shows. A single request is
- * picked automatically (with Decline); several get a chooser. The name defaults to the host's
- * suggestion ("Nebula from Ayush's S25 Ultra", built from the app, owner and device the client
- * reported) or else the name the device sent, and stays editable. Emits `paired(name)` after the device finishes the handshake
+ * Pair card: approve a waiting pairing request with the PIN the device shows. The newest request is
+ * picked automatically and the PIN boxes take focus; several requests also get a chooser. The name
+ * defaults to the host's suggestion ("Nebula from Galaxy S25 Ultra", built from the app and device the
+ * client reported) or else the name the device sent, and stays editable. Emits `paired(name)` after the device finishes the handshake
  * and `changed` whenever the list of requests should be refreshed.
  */
-import { computed, shallowRef, useId, watch } from 'vue'
+import { computed, nextTick, shallowRef, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MonitorSmartphone, Radar, Smartphone, Tablet, Tv } from '@lucide/vue'
 import NvButton from '../components/NvButton.vue'
@@ -30,6 +30,7 @@ const emit = defineEmits(['paired', 'changed', 'retry'])
 const { t } = useI18n()
 const pinId = `nv-pin-${useId()}`
 const selectedId = shallowRef('')
+const pickedByUser = shallowRef(false)
 const pin = shallowRef('')
 const name = shallowRef('')
 const pinError = shallowRef('')
@@ -63,12 +64,33 @@ const waiting = computed(() => props.loaded && !props.failed && !props.requests.
 const formIcon = computed(() => FORM_ICONS[selected.value?.form] || MonitorSmartphone)
 const formLabel = computed(() => (FORM_ICONS[selected.value?.form] ? t(`nova.pair.form_${selected.value.form}`) : ''))
 
-// Keep the selection valid as requests come and go; pick the only one automatically.
+// Keep the selection valid as requests come and go: the newest one (the host lists it last), unless
+// the user chose another or is already typing the PIN for this one.
 watch(() => props.requests, (requests) => {
-  if (!requests.some((r) => r.id === selectedId.value)) {
-    selectedId.value = requests.length === 1 ? requests[0].id : ''
-  }
+  const valid = requests.some((r) => r.id === selectedId.value)
+  if (valid && (pickedByUser.value || pin.value || submitting.value)) return
+  pickedByUser.value = false
+  selectedId.value = requests.at(-1)?.id || ''
 }, { immediate: true })
+
+// A PIN belongs to one request. Typing it should just work, but never take focus from another field.
+watch(selectedId, async (id) => {
+  pin.value = ''
+  pinError.value = ''
+  if (!id) return
+  await nextTick()
+  if (!document.activeElement || document.activeElement === document.body) document.getElementById(pinId)?.focus()
+}, { immediate: true })
+
+/**
+ * Choose a request by hand.
+ *
+ * @param {string} id Request ID.
+ */
+function pick(id) {
+  pickedByUser.value = true
+  selectedId.value = id
+}
 
 // Pre-fill the suggested name, unless the user already typed their own.
 watch(selected, (request, previous) => {
@@ -113,6 +135,7 @@ async function submit() {
   } catch (e) {
     const reason = e?.status === 400 && e.message ? e.message : t('nova.pair.failure_desc')
     result.value = { variant: 'danger', title: t('nova.pair.failure_title', { name: deviceName }), text: reason }
+    pin.value = '' // the host drops the request, and the device shows a new PIN next time
   } finally {
     submitting.value = false
     emit('changed')
@@ -155,7 +178,7 @@ async function decline() {
     <form v-else-if="requests.length" class="nv-pairform__form" novalidate @submit.prevent="submit">
       <div v-if="requests.length > 1" class="nv-pairform__request">
         <div class="nv-grow">
-          <NvSelect v-model="selectedId" :label="t('nova.pair.request_label')" :options="options" />
+          <NvSelect :model-value="selectedId" :label="t('nova.pair.request_label')" :options="options" @update:model-value="pick" />
         </div>
         <NvButton variant="secondary" :disabled="!selectedId" :loading="declining" @click="decline">{{ t('nova.pair.decline') }}</NvButton>
       </div>

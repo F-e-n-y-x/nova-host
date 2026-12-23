@@ -28,7 +28,7 @@ import NvEmptyState from '../../components/NvEmptyState.vue'
 import ArtworkPicker from './ArtworkPicker.vue'
 import MatchResults from './MatchResults.vue'
 import { matchCandidates } from './metadataApi'
-import {
+import { getInstalledSources,
   cancelJob, candidateUrl, importPayload, initialReview, jobFraction, matchLevel, normalizeArtwork,
   pollJob, searchArtwork, startImport, startScan,
 } from './libraryApi'
@@ -55,6 +55,8 @@ const step = shallowRef('sources')
 const folder = ref(storedFolder())
 const folderError = shallowRef('')
 const unavailable = reactive({})
+/** Launchers as the host reports them; null until it answers, and on hosts that can't tell. */
+const launchers = shallowRef(null)
 const job = reactive({ id: '', source: '', snapshot: null, error: '' })
 const items = ref([])
 const skipped = ref([])
@@ -69,6 +71,13 @@ const importing = shallowRef(false)
 const importError = shallowRef('')
 let controller = null
 
+// Launchers this PC has come first (Steam first), then the folder scan, then what isn't installed.
+const sourceOrder = computed(() => {
+  if (!launchers.value) return ['folder', 'lutris', 'steam', 'heroic']
+  const known = launchers.value.filter((l) => l.id in SOURCE_ICONS)
+  return [...known.filter((l) => l.installed).map((l) => l.id), 'folder', ...known.filter((l) => !l.installed).map((l) => l.id)]
+})
+const steamGames = computed(() => launchers.value?.find((l) => l.id === 'steam')?.games || 0)
 const selectedCount = computed(() => items.value.filter((i) => review.value[i.temp_id]?.selected).length)
 const selectable = computed(() => items.value.filter((i) => !i.already_in_library))
 const allSelected = computed({
@@ -94,8 +103,17 @@ const subtitle = computed(() => ({
   artwork: t('nova.addgames.artwork_subtitle'),
 }[step.value]))
 
+/** Ask the host which launchers it has; without an answer every launcher is offered, as before. */
+async function loadLaunchers() {
+  launchers.value = await getInstalledSources()
+  for (const l of launchers.value || []) unavailable[l.id] = !l.installed
+}
+
 watch(open, (isOpen) => {
-  if (isOpen) reset()
+  if (isOpen) {
+    reset()
+    loadLaunchers()
+  }
   else stopPolling()
 })
 
@@ -285,29 +303,31 @@ function beforeClose() {
     <template v-if="step === 'sources'">
       <NvAlert v-if="job.error" variant="danger" live :title="t('nova.addgames.scan_failed_title')">{{ job.error }}</NvAlert>
       <ul class="nv-addgames__sources" :aria-label="t('nova.addgames.sources')">
-        <li class="nv-addgames__source nv-addgames__source--primary">
-          <span class="nv-addgames__icon" aria-hidden="true"><Folder :size="18" /></span>
-          <div class="nv-addgames__source-main">
-            <h3 class="nv-addgames__source-title">{{ t('nova.addgames.source_folder_title') }}</h3>
-            <p class="nv-addgames__source-desc">{{ t('nova.addgames.source_folder_desc') }}</p>
-            <form class="nv-addgames__folder" novalidate @submit.prevent="scan('folder')">
-              <NvPathField id="nv-addgames-folder" v-model="folder" type="directory" :label="t('nova.addgames.folder_label')"
-                           :error="folderError" :browse-title="t('nova.addgames.folder_browse')" />
-              <NvButton type="submit" variant="primary" class="nv-addgames__scan">{{ t('nova.addgames.scan') }}</NvButton>
-            </form>
-          </div>
-        </li>
-        <li v-for="s in ['lutris', 'steam', 'heroic']" :key="s"
-            :class="['nv-addgames__source', { 'nv-addgames__source--off': unavailable[s] }]">
-          <span class="nv-addgames__icon" aria-hidden="true"><component :is="SOURCE_ICONS[s]" :size="18" /></span>
-          <div class="nv-addgames__source-main">
-            <h3 class="nv-addgames__source-title">{{ t(`nova.addgames.source_${s}_title`) }}</h3>
-            <p class="nv-addgames__source-desc">
-              {{ unavailable[s] ? t('nova.addgames.not_installed', { source: t(`nova.addgames.source_${s}`) }) : t(`nova.addgames.source_${s}_desc`) }}
-            </p>
-          </div>
-          <NvButton v-if="!unavailable[s]" size="sm" @click="scan(s)">{{ t('nova.addgames.import') }}</NvButton>
-        </li>
+        <template v-for="s in sourceOrder" :key="s">
+          <li v-if="s === 'folder'" class="nv-addgames__source nv-addgames__source--primary">
+            <span class="nv-addgames__icon" aria-hidden="true"><Folder :size="18" /></span>
+            <div class="nv-addgames__source-main">
+              <h3 class="nv-addgames__source-title">{{ t('nova.addgames.source_folder_title') }}</h3>
+              <p class="nv-addgames__source-desc">{{ t('nova.addgames.source_folder_desc') }}</p>
+              <form class="nv-addgames__folder" novalidate @submit.prevent="scan('folder')">
+                <NvPathField id="nv-addgames-folder" v-model="folder" type="directory" :label="t('nova.addgames.folder_label')"
+                             :error="folderError" :browse-title="t('nova.addgames.folder_browse')" />
+                <NvButton type="submit" variant="primary" class="nv-addgames__scan">{{ t('nova.addgames.scan') }}</NvButton>
+              </form>
+            </div>
+          </li>
+          <li v-else
+              :class="['nv-addgames__source', { 'nv-addgames__source--off': unavailable[s] }]">
+            <span class="nv-addgames__icon" aria-hidden="true"><component :is="SOURCE_ICONS[s]" :size="18" /></span>
+            <div class="nv-addgames__source-main">
+              <h3 class="nv-addgames__source-title">{{ t(`nova.addgames.source_${s}_title`) }}</h3>
+              <p class="nv-addgames__source-desc">
+                {{ unavailable[s] ? t('nova.addgames.not_installed', { source: t(`nova.addgames.source_${s}`) }) : (steamGames && s === 'steam' ? t('nova.addgames.source_steam_count', { n: steamGames }, steamGames) : t(`nova.addgames.source_${s}_desc`)) }}
+              </p>
+            </div>
+            <NvButton v-if="!unavailable[s]" size="sm" @click="scan(s)">{{ t('nova.addgames.import') }}</NvButton>
+          </li>
+        </template>
       </ul>
       <p class="nv-addgames__note">{{ t('nova.addgames.sources_note') }}</p>
       <p class="nv-addgames__note">

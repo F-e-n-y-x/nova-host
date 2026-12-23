@@ -1,11 +1,12 @@
 /**
  * @file What the Settings page shows: sections with the options that apply on this
- * platform with the current values, filtered by the search query, with encoder groups
- * split into the one in use and "other encoders".
+ * platform with the current values. Without advanced settings only the everyday (BASIC)
+ * options show; a search looks through all of them. Encoder groups show only for the encoder
+ * in use (or chosen), so options for a GPU this PC doesn't have stay hidden.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { GROUPS, OPTIONS, SECTIONS } from './settings_schema.js'
+import { BASIC, GROUPS, OPTIONS, SECTIONS } from './settings_schema.js'
 import {
   encoderGroupKeys, encoderGroupsFor, matchesSearch, optionApplies, primaryEncoderGroups,
 } from './settings_model.js'
@@ -14,10 +15,11 @@ import { useOptionText } from './useOptionText.js'
 /**
  * @param {object} form useSettingsForm() result.
  * @param {import('vue').Ref<string>} query Search text.
+ * @param {import('vue').Ref<boolean>} showAdvanced Whether advanced settings are shown.
  * @returns {{sections: import('vue').ComputedRef<object[]>, matchCount: import('vue').ComputedRef<number>,
  *            searching: import('vue').ComputedRef<boolean>}}
  */
-export function useSettingsSections(form, query) {
+export function useSettingsSections(form, query, showAdvanced) {
   const { t } = useI18n()
   const text = useOptionText(form.platform)
   const searching = computed(() => query.value.trim() !== '')
@@ -32,7 +34,8 @@ export function useSettingsSections(form, query) {
   function include(key, sectionTitle) {
     const config = form.config.value
     if (!optionApplies(key, config, form.platform.value)) return false
-    return !searching.value || matchesSearch(query.value, key, [...(searchText.value[key] || []), sectionTitle])
+    if (searching.value) return matchesSearch(query.value, key, [...(searchText.value[key] || []), sectionTitle])
+    return showAdvanced.value || BASIC.has(key)
   }
 
   function fieldItems(keys, sectionTitle) {
@@ -55,24 +58,19 @@ export function useSettingsSections(form, query) {
       const title = t(`nova.settings.sections.${section.id}.title`)
       const items = fieldItems(section.options, title)
       let primaryGroups = []
-      let otherGroups = []
-      if (section.encoders) {
+      if (section.encoders && (showAdvanced.value || searching.value)) {
         const primary = primaryEncoderGroups(form.config.value, form.detectedEncoders.value, platform)
-        const groups = encoderGroupsFor(platform).map((g) => {
+        primaryGroups = encoderGroupsFor(platform).filter((g) => primary.has(g.id)).map((g) => {
           const groupTitle = t(g.titleKey)
           return {
             id: g.id,
             title: groupTitle,
-            shortTitle: groupTitle.replace(/\s+Encoder$/i, ''),
             detected: g.encoders.some((e) => form.detectedEncoders.value.includes(e)),
-            primary: primary.has(g.id),
             items: fieldItems(encoderGroupKeys(g.id), `${title} ${groupTitle}`),
           }
         }).filter((g) => g.items.length)
-        primaryGroups = groups.filter((g) => g.primary)
-        otherGroups = groups.filter((g) => !g.primary)
       }
-      const count = [...items, ...primaryGroups.flatMap((g) => g.items), ...otherGroups.flatMap((g) => g.items)]
+      const count = [...items, ...primaryGroups.flatMap((g) => g.items)]
         .filter((i) => i.kind === 'field').length
       return {
         id: section.id,
@@ -81,8 +79,6 @@ export function useSettingsSections(form, query) {
         panel: section.panel || null,
         items,
         primaryGroups,
-        otherGroups,
-        otherMatches: searching.value && otherGroups.length > 0,
         count,
       }
     }).filter((s) => s.count > 0)

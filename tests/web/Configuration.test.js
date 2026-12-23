@@ -184,12 +184,21 @@ describe('list editors', () => {
 
 describe('settings page', () => {
   let posted
+  let applied
+  const showAdvanced = () => localStorage.setItem('nova.settings.advanced', '1')
 
   beforeEach(() => {
     posted = []
+    applied = []
+    localStorage.removeItem('nova.settings.advanced')
     vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
     vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
       const path = String(url)
+      if (path.includes('/api/config/apply')) {
+        const settings = JSON.parse(options.body)
+        applied.push(settings)
+        return new Response(JSON.stringify({ status: true, restart: Object.keys(settings).filter((key) => key === 'upnp') }), { status: 200 })
+      }
       if (path.includes('/api/config') && options.method === 'POST') {
         posted.push(JSON.parse(options.body))
         return new Response(JSON.stringify({ status: true }), { status: 200 })
@@ -210,7 +219,33 @@ describe('settings page', () => {
     vi.unstubAllGlobals()
   })
 
+  it('shows only the everyday settings until advanced ones are asked for', async () => {
+    const wrapper = mountNova(Config)
+    await flushPromises()
+    expect(wrapper.find('#max_bitrate').exists()).toBe(true)
+    expect(wrapper.find('#capture_pacing').exists()).toBe(false)
+    expect(wrapper.find('#port').exists()).toBe(false)
+
+    await wrapper.get('[aria-labelledby="nv-settings-advanced-label"]').trigger('click')
+    expect(wrapper.find('#capture_pacing').exists()).toBe(true)
+    expect(wrapper.find('#port').exists()).toBe(true)
+    expect(localStorage.getItem('nova.settings.advanced')).toBe('1')
+    wrapper.unmount()
+  })
+
+  it('applies a live setting at once, without asking for a restart', async () => {
+    const wrapper = mountNova(Config)
+    await flushPromises()
+    await wrapper.get('#clipboard_sync [role="switch"]').trigger('click')
+    await wrapper.findAll('.nv-savebar button').find((b) => b.text() === 'Save').trigger('click')
+    await flushPromises()
+    expect(applied).toEqual([{ clipboard_sync: 'disabled' }])
+    expect(wrapper.text()).not.toContain('Restart now')
+    wrapper.unmount()
+  })
+
   it('edits, counts unsaved changes, and saves the full non-default config', async () => {
+    showAdvanced()
     const wrapper = mountNova(Config)
     await flushPromises()
 
@@ -234,6 +269,7 @@ describe('settings page', () => {
   })
 
   it('filters by search and discards edits', async () => {
+    showAdvanced()
     const wrapper = mountNova(Config)
     await flushPromises()
 
@@ -258,6 +294,7 @@ describe('settings page', () => {
   })
 
   it('shows errors on blur, and on Save shows all of them without saving', async () => {
+    showAdvanced()
     const wrapper = mountNova(Config)
     await flushPromises()
     const input = wrapper.get('#port input')

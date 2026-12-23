@@ -1,7 +1,10 @@
 <script setup>
 /**
- * Settings page: every host option, grouped into sections with a section nav, search,
- * "Changed" markers against defaults, and a sticky bar to save (and restart) or discard.
+ * Settings page: the everyday host options by default, every option with "Show advanced
+ * settings" (remembered in this browser), grouped into sections with a section nav and search
+ * (search looks through all options). "Changed" marks values that differ from the default. One
+ * Save applies what the host can take live; the sticky bar then asks for a restart only when a
+ * saved setting needs one.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
@@ -13,6 +16,7 @@ import NvDialog from './nova/components/NvDialog.vue'
 import NvEmptyState from './nova/components/NvEmptyState.vue'
 import NvPage from './nova/components/NvPage.vue'
 import NvSkeleton from './nova/components/NvSkeleton.vue'
+import NvSwitch from './nova/components/NvSwitch.vue'
 import NvTextField from './nova/components/NvTextField.vue'
 import SettingsNav from './configs/components/SettingsNav.vue'
 import SettingsSaveBar from './configs/components/SettingsSaveBar.vue'
@@ -21,13 +25,41 @@ import { toast } from './nova/toast.js'
 import { useScrollSpy } from './configs/useScrollSpy.js'
 import { useSettingsForm } from './configs/useSettingsForm.js'
 import { useSettingsSections } from './configs/useSettingsSections.js'
+import { useOptionText } from './configs/useOptionText.js'
+import { BASIC, SECTION_ALIASES, SECTIONS } from './configs/settings_schema.js'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const form = useSettingsForm()
 const query = shallowRef(typeof route.query.q === 'string' ? route.query.q : '')
-const { sections, matchCount, searching } = useSettingsSections(form, query)
+const ADVANCED_KEY = 'nova.settings.advanced'
+const showAdvanced = shallowRef(readAdvanced())
+watch(showAdvanced, (on) => {
+  try {
+    globalThis.localStorage?.setItem(ADVANCED_KEY, on ? '1' : '0')
+  } catch {
+    // Storage blocked: the choice lasts until the page closes.
+  }
+})
+function readAdvanced() {
+  try {
+    return globalThis.localStorage?.getItem(ADVANCED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const { sections, matchCount, searching } = useSettingsSections(form, query, showAdvanced)
+const optionText = useOptionText(form.platform)
+/** Names of saved settings that wait for a restart. */
+const restartNames = computed(() => form.restartKeys.value.map((key) => optionText.label(key)))
+
+/** Whether a section or option id only shows with advanced settings on. */
+function isAdvancedTarget(id) {
+  const section = SECTIONS.find((s) => s.id === id)
+  if (section) return !section.options.some((key) => BASIC.has(key))
+  return !BASIC.has(id)
+}
 const sectionIds = computed(() => sections.value.map((s) => s.id))
 const { active } = useScrollSpy(sectionIds)
 const errorCount = computed(() => Object.keys(form.visibleErrors.value).length)
@@ -37,9 +69,11 @@ const SEARCH_ID = 'settings-search'
 
 /** Focus the first invalid setting, in page order. */
 async function focusFirstError() {
+  // An invalid advanced setting (say, from the config file) has to be visible to be fixed.
+  if (Object.keys(form.errors.value).some((key) => !BASIC.has(key))) showAdvanced.value = true
   await nextTick()
-  const keys = sections.value.flatMap((s) => [...s.items, ...s.primaryGroups.flatMap((g) => g.items),
-    ...s.otherGroups.flatMap((g) => g.items)]).filter((i) => i.kind === 'field').map((i) => i.key)
+  const keys = sections.value.flatMap((s) => [...s.items, ...s.primaryGroups.flatMap((g) => g.items)])
+    .filter((i) => i.kind === 'field').map((i) => i.key)
   const first = keys.find((key) => form.errors.value[key])
   if (!first) return
   const row = document.getElementById(first)
@@ -49,21 +83,12 @@ async function focusFirstError() {
 }
 
 async function save() {
+  const waiting = new Set(form.restartKeys.value)
   try {
     const ok = await form.save()
-    if (ok) toast.success(t('nova.settings.saved'))
-    else await focusFirstError()
-  } catch (error) {
-    toast.danger(t('nova.settings.save_failed', { error: error.message }))
-  }
-}
-
-async function saveAndRestart() {
-  try {
-    const ok = await form.saveAndRestart()
-    if (ok === true) toast.success(t('nova.settings.restarted'))
-    else if (ok === false) toast.warning(t('nova.settings.restart_slow'))
-    else await focusFirstError()
+    if (!ok) await focusFirstError()
+    // Settings that need a restart are named in the save bar, next to "Restart now"; no toast on top of it.
+    else if (form.restartKeys.value.every((key) => waiting.has(key))) toast.success(t('nova.settings.saved'))
   } catch (error) {
     toast.danger(t('nova.settings.save_failed', { error: error.message }))
   }
@@ -77,8 +102,10 @@ async function restart() {
 
 /** Scroll to and focus the section or setting named by the URL hash. */
 async function revealHash() {
-  const id = decodeURIComponent(route.hash.replace(/^#/, ''))
+  const raw = decodeURIComponent(route.hash.replace(/^#/, ''))
+  const id = SECTION_ALIASES[raw] || raw
   if (!id || !form.config.value) return
+  if (isAdvancedTarget(id)) showAdvanced.value = true
   await nextTick()
   const el = document.getElementById(id)
   if (!el) return
@@ -182,6 +209,14 @@ onBeforeUnmount(() => {
     <div v-else-if="form.config.value" class="nv-settings-layout">
       <SettingsNav :sections="sections" :active="active" :searching="searching" />
       <div class="nv-settings-body">
+        <div v-if="!searching" class="nv-settings-mode">
+          <p class="nv-settings-mode__text">
+            {{ showAdvanced ? t('nova.settings.mode_all') : t('nova.settings.mode_basic') }}
+          </p>
+          <span id="nv-settings-advanced-label" class="nv-settings-mode__label">{{ t('nova.settings.show_advanced') }}</span>
+          <NvSwitch v-model="showAdvanced" labelledby="nv-settings-advanced-label" />
+        </div>
+
         <NvEmptyState v-if="searching && sections.length === 0" :title="t('nova.settings.no_results', { q: query.trim() })"
                       :description="t('nova.settings.no_results_hint')">
           <template #icon><SearchX :size="28" /></template>
@@ -190,13 +225,13 @@ onBeforeUnmount(() => {
 
         <SettingsSection v-for="section in sections" :key="section.id" :section="section" :config="form.config.value"
                          :platform="form.platform.value" :errors="form.visibleErrors.value"
-                         :other-open="section.otherMatches" :dirty-keys="form.dirtyKeys.value" @update="form.setValue" @reset="form.resetValue"
+                         :dirty-keys="form.dirtyKeys.value" @update="form.setValue" @reset="form.resetValue"
                          @touch="form.touch" />
 
         <SettingsSaveBar :count="dirtyCount" :error-count="errorCount" :saving="form.saving.value"
-                         :restarting="form.restarting.value" :needs-restart="form.needsRestart.value"
-                         @discard="discardOpen = true" @save="save" @save-restart="saveAndRestart" @restart="restart"
-                         @dismiss="form.needsRestart.value = false" />
+                         :restarting="form.restarting.value" :restart-names="restartNames"
+                         @discard="discardOpen = true" @save="save" @restart="restart"
+                         @dismiss="form.restartKeys.value = []" />
       </div>
     </div>
 
@@ -237,6 +272,27 @@ onBeforeUnmount(() => {
     flex-grow: 1;
     min-width: 0;
     max-width: 880px;
+  }
+
+  .nv-settings-mode {
+    display: flex;
+    align-items: center;
+    gap: var(--nv-space-3);
+    padding: var(--nv-space-3) var(--nv-space-4) var(--nv-space-3) var(--nv-space-5);
+    border-radius: var(--nv-radius-lg);
+    border: 1px solid var(--nv-border);
+    background: var(--nv-surface);
+  }
+
+  .nv-settings-mode__text {
+    flex-grow: 1;
+    margin: 0;
+    font-size: var(--nv-text-sm);
+    color: var(--nv-text-secondary);
+  }
+
+  .nv-settings-mode__label {
+    font-weight: 500;
   }
 
   .nv-settings-skeleton-nav {
