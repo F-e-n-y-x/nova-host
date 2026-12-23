@@ -6,6 +6,8 @@
 #include "../tests_common.h"
 
 // standard includes
+#include <filesystem>
+#include <fstream>
 #include <algorithm>
 #include <chrono>
 
@@ -296,6 +298,28 @@ TEST(HostInfoJsonTests, DisplaysIncludeRunningDesktops) {
   const auto with_monitor = host_info::displays_json({port}, desktops);
   ASSERT_EQ(with_monitor.size(), 3u);
   EXPECT_EQ(with_monitor[1]["name"], ":20");
+}
+
+TEST(HostInfoJsonTests, IgnoredChecksStayIgnoredUntilTheyGetWorse) {
+  const auto file = std::filesystem::temp_directory_path() / ("nova-ignored-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".json");
+  std::filesystem::remove(file);
+  host_info::health_check_t check {.id = "clipboard", .status = host_info::health_status_e::warn};
+  const auto ignored = [&] {
+    return host_info::health_to_json({check}, host_info::load_ignored_checks(file))[0]["ignored"].get<bool>();
+  };
+  EXPECT_FALSE(ignored());
+  ASSERT_TRUE(host_info::set_check_ignored(file, check, true));
+  EXPECT_TRUE(ignored());
+  check.status = host_info::health_status_e::error;
+  EXPECT_FALSE(ignored());
+  check.status = host_info::health_status_e::ok;
+  EXPECT_FALSE(ignored());
+  check.status = host_info::health_status_e::warn;
+  ASSERT_TRUE(host_info::set_check_ignored(file, check, false));
+  EXPECT_FALSE(ignored());
+  std::ofstream {file} << "not json";
+  EXPECT_FALSE(ignored());
+  std::filesystem::remove(file);
 }
 
 TEST(HostInfoJsonTests, SleepTurnedOffBySystemIsNotAProblem) {

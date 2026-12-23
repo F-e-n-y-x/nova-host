@@ -6,7 +6,8 @@
  * "N things need attention" toggle that expands the rest.
  *
  * Props: issues — array of { id, title, detail, command?, action?: { label, to? , href?, onClick? },
- *        severity? ('warning' | 'danger') }.
+ *        severity? ('warning' | 'danger'), canIgnore? }.
+ * Emits: ignore (issue) from the Ignore button of issues with canIgnore.
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -16,6 +17,8 @@ import { toast } from '../toast'
 const props = defineProps({
   issues: { type: Array, required: true },
 })
+
+defineEmits(['ignore'])
 
 const { t } = useI18n()
 const expanded = ref(false)
@@ -48,6 +51,8 @@ async function copy(text) {
         <a v-else-if="issue.action.href" :href="issue.action.href" class="nv-attention__action" target="_blank" rel="noopener">{{ issue.action.label }}</a>
         <button v-else type="button" class="nv-attention__action nv-attention__action--btn" @click="issue.action.onClick?.()">{{ issue.action.label }}</button>
       </template>
+      <button v-if="issue.canIgnore" type="button" class="nv-attention__ignore" :aria-label="t('nova.attention.ignore_named', { title: issue.title })"
+              @click="$emit('ignore', issue)">{{ t('nova.attention.ignore') }}</button>
     </div>
     <button v-if="issues.length > 1" type="button" class="nv-attention__more" :aria-expanded="expanded ? 'true' : 'false'"
             @click="expanded = !expanded">
@@ -152,6 +157,21 @@ async function copy(text) {
     font: inherit;
     font-weight: 500;
     cursor: pointer;
+  }
+
+  .nv-attention__ignore {
+    min-height: 32px;
+    padding: 0 var(--nv-space-1);
+    border: 0;
+    background: transparent;
+    font: inherit;
+    color: var(--nv-text-secondary);
+    cursor: pointer;
+  }
+
+  .nv-attention__ignore:hover {
+    color: var(--nv-text);
+    text-decoration: underline;
   }
 
   .nv-attention__action--btn:hover {

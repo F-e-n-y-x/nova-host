@@ -9,11 +9,13 @@
 import { computed, onMounted, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Copy } from '@lucide/vue'
+import NvButton from '../../components/NvButton.vue'
 import NvCard from '../../components/NvCard.vue'
 import NvIconButton from '../../components/NvIconButton.vue'
 import NvSkeleton from '../../components/NvSkeleton.vue'
 import { toast } from '../../toast'
 import { apiFetch } from '../../../fetch_utils'
+import { postJson } from '../../api'
 import { attentionFromHealth } from '../overview/format'
 
 const props = defineProps({
@@ -57,6 +59,15 @@ const rows = computed(() => (checks.value || []).slice()
   })))
 const problems = computed(() => attentionFromHealth(rows.value, t).length) // the same count as the Overview
 
+async function setIgnored(row, ignored) {
+  try {
+    await postJson('./api/health/ignore', { id: row.id, ignored })
+    checks.value = checks.value.map((c) => (c.id === row.id ? { ...c, ignored } : c))
+  } catch {
+    toast.danger(t('nova.attention.ignore_failed'))
+  }
+}
+
 async function copy(command) {
   try {
     await navigator.clipboard.writeText(command)
@@ -79,12 +90,18 @@ async function copy(command) {
       <NvSkeleton :lines="5" />
     </div>
     <ul v-else class="nv-checks__list">
-      <li v-for="row in rows" :key="row.id" :class="['nv-checks__row', `nv-checks__row--${row.status}`]">
+      <li v-for="row in rows" :key="row.id" :class="['nv-checks__row', `nv-checks__row--${row.ignored ? 'ignored' : row.status}`]">
         <div class="nv-checks__line">
           <span class="nv-checks__dot" aria-hidden="true"></span>
           <span class="nv-checks__title">{{ row.title }}</span>
           <span v-if="row.status === 'ok'" class="nv-checks__status">{{ row.statusLabel }}</span>
+          <span v-else-if="row.ignored" class="nv-checks__status">{{ t('nova.attention.is_ignored') }}</span>
           <span v-else class="nv-visually-hidden">{{ row.statusLabel }}</span>
+          <NvButton v-if="row.status !== 'ok' && typeof row.ignored === 'boolean'" size="sm" variant="ghost"
+                    :aria-label="t(row.ignored ? 'nova.attention.show_named' : 'nova.attention.ignore_named', { title: row.title })"
+                    @click="setIgnored(row, !row.ignored)">
+            {{ row.ignored ? t('nova.attention.show_again') : t('nova.attention.ignore') }}
+          </NvButton>
         </div>
         <template v-if="row.status !== 'ok'">
           <p class="nv-checks__detail">{{ row.detail }}</p>
@@ -148,6 +165,10 @@ async function copy(command) {
     border-radius: var(--nv-radius-pill);
     background: var(--nv-success);
     flex-shrink: 0;
+  }
+
+  .nv-checks__row--ignored .nv-checks__dot {
+    background: var(--nv-text-secondary);
   }
 
   .nv-checks__row--warn .nv-checks__dot {

@@ -6,6 +6,7 @@
 #pragma once
 
 // standard includes
+#include <filesystem>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -254,6 +255,34 @@ namespace host_info {
    * @return True when one of its network interfaces has it.
    */
   bool is_own_address(const std::string &address);
+
+  /**
+   * @brief The checks as JSON, each with `ignored`: the owner chose not to be reminded of it.
+   *
+   * @param checks Current checks.
+   * @param ignored Check id to the status it had when ignored (`warn` or `error`). A warning that
+   *        turned into an error is shown again.
+   * @return JSON array.
+   */
+  nlohmann::json health_to_json(const std::vector<health_check_t> &checks, const nlohmann::json &ignored);
+
+  /**
+   * @brief Read the ignored checks.
+   *
+   * @param file JSON file; a missing or damaged one means nothing is ignored.
+   * @return Object of check id to status.
+   */
+  nlohmann::json load_ignored_checks(const std::filesystem::path &file);
+
+  /**
+   * @brief Ignore a check, or show it again.
+   *
+   * @param file JSON file, created when needed.
+   * @param check The check with its current status.
+   * @param ignore False to show it again.
+   * @return True when saved.
+   */
+  bool set_check_ignored(const std::filesystem::path &file, const health_check_t &check, bool ignore);
 
   /**
    * @brief Display outputs, cached for about two seconds.

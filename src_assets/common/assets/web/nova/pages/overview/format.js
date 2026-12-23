@@ -162,7 +162,7 @@ export function displayLabel(display, t) {
 }
 
 /**
- * Turn /api/health checks into NvAttention issues (warnings and errors only).
+ * Turn /api/health checks into NvAttention issues (warnings and errors the owner did not ignore).
  *
  * @param {object[]} checks From /api/health.
  * @param {(key: string, params?: object) => string} t i18n function.
@@ -171,11 +171,12 @@ export function displayLabel(display, t) {
 export function attentionFromHealth(checks, t) {
   if (!Array.isArray(checks)) return []
   return checks
-    .filter((c) => c.status === 'warn' || c.status === 'warning' || c.status === 'error')
+    .filter((c) => !c.ignored && (c.status === 'warn' || c.status === 'warning' || c.status === 'error'))
     .sort((a, b) => (a.status === 'error' ? -1 : 0) - (b.status === 'error' ? -1 : 0))
     .map((c) => {
       const fix = c.fix || null
-      const issue = { id: c.id, title: c.title, detail: c.detail, severity: c.status === 'error' ? 'danger' : 'warning' }
+      const issue = { id: c.id, title: c.title, detail: c.detail, severity: c.status === 'error' ? 'danger' : 'warning',
+        canIgnore: c.ignored === false } // hosts that can't remember it don't send `ignored`
       if (fix?.kind === 'command') issue.command = fix.value
       if (fix?.kind === 'setting') issue.action = { label: t('nova.overview.open_setting'), to: `/settings#${fix.value}` }
       if (fix?.kind === 'doc') issue.action = { label: t('nova.overview.read_more'), href: fix.value }

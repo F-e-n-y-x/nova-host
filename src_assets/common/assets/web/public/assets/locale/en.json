@@ -1732,6 +1732,14 @@
     "attention": {
       "label": "Needs attention",
       "count": "{n} thing needs attention | {n} things need attention",
+      "ignore": "Ignore",
+      "ignore_named": "Ignore: {title}",
+      "ignored": "Ignored: {title}. You can show it again in Logs, under Checks.",
+      "is_ignored": "Ignored",
+      "show_again": "Show again",
+      "show_named": "Show again: {title}",
+      "undo": "Undo",
+      "ignore_failed": "Couldn’t save that. Try again.",
       "show_less": "Show less"
     },
     "update": {

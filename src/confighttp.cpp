@@ -3484,11 +3484,46 @@ namespace confighttp {
   }
 
   /**
+   * @brief Where the checks the owner ignored are kept.
+   */
+  std::filesystem::path ignored_checks_file() {
+    return platf::appdata() / "ignored_checks.json";
+  }
+
+  /**
+   * @brief Stop reminding the owner of a check, or show it again.
+   *
+   * @api_examples{/api/health/ignore|:| POST|:| {"id": "clipboard", "ignored": true}}
+   */
+  void postHealthIgnore(const resp_https_t &response, const req_https_t &request) {
+    if (!check_content_type(response, request, "application/json") || !authenticate(response, request) || !validate_csrf_token(response, request, get_client_id(request))) {
+      return;
+    }
+    print_req(request);
+    const auto input = nlohmann::json::parse(request->content.string(), nullptr, false);
+    if (!input.is_object() || !input.contains("id") || !input["id"].is_string() || !input.contains("ignored") || !input["ignored"].is_boolean()) {
+      bad_request(response, request, "Expected {\"id\": \"...\", \"ignored\": true|false}");
+      return;
+    }
+    const auto checks = host_info::cached_health();
+    const auto it = std::ranges::find(checks, input["id"].get<std::string>(), &host_info::health_check_t::id);
+    if (it == checks.end()) {
+      bad_request(response, request, "There is no such check now");
+      return;
+    }
+    if (!host_info::set_check_ignored(ignored_checks_file(), *it, input["ignored"].get<bool>())) {
+      bad_request(response, request, "Couldn't save the choice");
+      return;
+    }
+    send_response(response, {{"status", true}});
+  }
+
+  /**
    * @brief Run the setup-doctor checks.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
    *
-   * Each check is `{id, status: ok|warn|error, title, detail, fix: null|{kind, value}}`
+   * Each check is `{id, status: ok|warn|error, title, detail, fix: null|{kind, value}, ignored}`
    * with `kind` one of `command`, `setting` or `doc`. Results are cached for ten seconds.
    *
    * @api_examples{/api/health|:| GET|:| null}
@@ -3499,7 +3534,7 @@ namespace confighttp {
     }
     print_req(request);
     nlohmann::json output_tree;
-    output_tree["checks"] = host_info::health_to_json(host_info::cached_health());
+    output_tree["checks"] = host_info::health_to_json(host_info::cached_health(), host_info::load_ignored_checks(ignored_checks_file()));
     output_tree["status"] = true;
     send_response(response, output_tree);
   }
@@ -4485,6 +4520,7 @@ namespace confighttp {
     server.resource["^/api/audio/sinks$"]["GET"] = getAudioSinks;
     server.resource["^/api/preview$"]["GET"] = getPreview;
     server.resource["^/api/health$"]["GET"] = getHealth;
+    server.resource["^/api/health/ignore$"]["POST"] = postHealthIgnore;
     server.resource["^/api/crash-reports$"]["GET"] = getCrashReports;
     server.resource["^/api/crash-reports/([0-9a-f.-]+)$"]["GET"] = getCrashReport;
     server.resource["^/api/web-client$"]["GET"] = getWebClient;

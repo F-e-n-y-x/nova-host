@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 // platform includes
@@ -970,6 +971,34 @@ namespace host_info {
     preview_data = jpeg;
     preview_stamp = std::chrono::steady_clock::now();
     return {.jpeg = std::move(jpeg)};
+  }
+
+  nlohmann::json health_to_json(const std::vector<health_check_t> &checks, const nlohmann::json &ignored) {
+    auto out = health_to_json(checks);
+    for (auto &check : out) {
+      const auto status = check.at("status").get<std::string>();
+      const auto it = ignored.find(check.at("id").get<std::string>());
+      check["ignored"] = status != "ok" && it != ignored.end() && (*it == status || *it == "error");
+    }
+    return out;
+  }
+
+  nlohmann::json load_ignored_checks(const std::filesystem::path &file) {
+    std::ifstream in {file};
+    auto ignored = nlohmann::json::parse(in, nullptr, false);
+    return ignored.is_object() ? ignored : nlohmann::json::object();
+  }
+
+  bool set_check_ignored(const std::filesystem::path &file, const health_check_t &check, const bool ignore) {
+    static std::mutex mutex;
+    std::lock_guard lg {mutex};
+    auto ignored = load_ignored_checks(file);
+    if (ignore) {
+      ignored[check.id] = check.status == health_status_e::error ? "error" : "warn";
+    } else {
+      ignored.erase(check.id);
+    }
+    return secure_files::write_private(file, ignored.dump(2) + "\n");
   }
 
   std::vector<health_check_t> cached_health() {

@@ -92,6 +92,8 @@ describe('overview format helpers', () => {
     expect(issues[0].action.to).toBe('/settings#encoder')
     expect(issues[1].command).toBe('sudo apt install xclip')
     expect(attentionFromHealth(null, t)).toEqual([])
+    expect(attentionFromHealth([{ id: 'clip', status: 'warn', ignored: true }, { id: 'mic', status: 'warn', ignored: false }], t)
+      .map((i) => [i.id, i.canIgnore])).toEqual([['mic', true]])
   })
 })
 

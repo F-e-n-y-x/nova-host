@@ -127,6 +127,23 @@ const issues = computed(() => {
   }))
 })
 
+async function setIgnored(issue, ignored) {
+  try {
+    await postJson('./api/health/ignore', { id: issue.id, ignored })
+    await o.health.reload()
+    return true
+  } catch {
+    toast.danger(t('nova.attention.ignore_failed'))
+    return false
+  }
+}
+async function ignoreIssue(issue) {
+  if (!await setIgnored(issue, true)) return
+  toast.success(t('nova.attention.ignored', { title: issue.title }), {
+    action: { label: t('nova.attention.undo'), onClick: () => setIgnored(issue, false) },
+  })
+}
+
 const endTarget = ref(null)
 const ending = ref(false)
 const endError = ref('')
@@ -190,7 +207,7 @@ function showDetails() {
                  class="nv-ov__full" @end="(s) => (endTarget = s)" />
       <RunningAppCard v-if="running" :running="running" :icon="runningIcon" class="nv-ov__full"
                       @close="(a) => (closeTarget = a)" />
-      <NvAttention v-if="issues.length" :issues="issues" class="nv-ov__full" />
+      <NvAttention v-if="issues.length" :issues="issues" class="nv-ov__full" @ignore="ignoreIssue" />
 
       <PreviewCard v-if="o.displays.data.value !== null || previewState.available !== false" :live="streaming"
                    :device="session?.client_name || ''" :displays="o.displays.data.value" class="nv-ov__c7" @details="showDetails" />
