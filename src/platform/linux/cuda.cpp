@@ -1029,11 +1029,11 @@ namespace cuda {
           return 0;
         }
 
-        stop();
-
         NVFBC_DESTROY_HANDLE_PARAMS params {NVFBC_DESTROY_HANDLE_PARAMS_VER};
 
+        // Ending the capture session needs the context too.
         ctx_t ctx {handle};
+        stop();
         // Destroying the handle releases its context too, and nothing may use the handle afterwards,
         // not even to ask why it failed.
         const auto status = func.nvFBCDestroyHandle(handle, &params);
