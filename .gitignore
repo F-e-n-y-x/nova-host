@@ -44,7 +44,7 @@ cmake-*/
 /_site/
 
 # npm
-node_modules/
+node_modules
 coverage/
 junit.xml
 .vitest/

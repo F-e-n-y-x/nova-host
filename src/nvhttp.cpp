@@ -36,6 +36,7 @@
 #include "clipboard.h"
 #include "cursor.h"
 #include "config.h"
+#include "crash_reports.h"
 #include "text_context.h"
 #include "display_follow.h"
 #include "display_modeset.h"
@@ -2881,6 +2882,36 @@ namespace nvhttp {
   }
 
   /**
+   * @brief POST /nova/v1/reports: store a crash or error report from a paired client.
+   *
+   * Body: one JSON object (at most crash_reports::kMaxBytes). Rate limited per device.
+   *
+   * @param response HTTPS response.
+   * @param request HTTPS request.
+   */
+  void nova_reports_post(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+    const auto peer = nova_require_device(response, request);
+    if (!peer) {
+      return;
+    }
+    if (!crash_reports::allow(peer->cert, std::chrono::steady_clock::now())) {
+      nova_json(response, SimpleWeb::StatusCode::client_error_too_many_requests, {{"error", "too many reports; try again later"}});
+      return;
+    }
+    try {
+      const auto name = crash_reports::store(crash_reports::dir(), request->content.string(), peer->name, std::chrono::system_clock::now());
+      BOOST_LOG(info) << "Nova API: crash report from ["sv << peer->name << "] saved as "sv << name;
+      nova_json(response, SimpleWeb::StatusCode::success_ok, {{"stored", name}});
+    } catch (const std::invalid_argument &e) {
+      nova_json(response, SimpleWeb::StatusCode::client_error_bad_request, {{"error", e.what()}});
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "Nova API: couldn't save a crash report: "sv << e.what();
+      nova_json(response, SimpleWeb::StatusCode::server_error_internal_server_error, {{"error", "couldn't save the report"}});
+    }
+  }
+
+  /**
    * @brief POST /api/abr/feedback: one network report; replies with a new bitrate when one is due.
    *
    * Body `{"packetLoss","rttMs","decodeFps","droppedFrames","currentBitrate"}`. The host applies the new
@@ -3449,6 +3480,7 @@ namespace nvhttp {
     https_server.resource["^/api/abr/capabilities$"]["GET"] = abr_capabilities;
     https_server.resource["^/api/abr$"]["POST"] = abr_configure;
     https_server.resource["^/api/abr/feedback$"]["POST"] = abr_feedback;
+    https_server.resource["^/nova/v1/reports$"]["POST"] = nova_reports_post;
     https_server.resource["^/api/network/capabilities$"]["GET"] = network_capabilities;
     https_server.resource["^/api/network/probe$"]["GET"] = network_probe_burst;
     https_server.resource["^/api/network/probe/result$"]["GET"] = network_probe_result;

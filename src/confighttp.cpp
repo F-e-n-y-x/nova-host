@@ -45,6 +45,7 @@
 #include "clipboard.h"
 #include "config.h"
 #include "confighttp.h"
+#include "crash_reports.h"
 #include "crypto.h"
 #include "display_device.h"
 #include "display_follow.h"
@@ -3425,6 +3426,36 @@ namespace confighttp {
 
 
   /**
+   * @brief GET /api/crash-reports: summaries of the reports paired clients sent, newest first.
+   */
+  void getCrashReports(const resp_https_t &response, const req_https_t &request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+    print_req(request);
+    send_response(response, {{"status", true}, {"dir", crash_reports::dir().string()}, {"reports", crash_reports::list(crash_reports::dir())}});
+  }
+
+  /**
+   * @brief GET /api/crash-reports/<file>: one full report.
+   */
+  void getCrashReport(const resp_https_t &response, const req_https_t &request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+    print_req(request);
+    const auto report = crash_reports::read(crash_reports::dir(), request->path_match[1].str());
+    if (!report) {
+      not_found(response, request, "no such report");
+      return;
+    }
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "application/json");
+    headers.emplace("X-Frame-Options", "DENY");
+    response->write(SimpleWeb::StatusCode::success_ok, *report, headers);
+  }
+
+  /**
    * @brief The browser client sidecar's status, as JSON.
    */
   nlohmann::json web_client_json() {
@@ -4344,6 +4375,8 @@ namespace confighttp {
     server.resource["^/api/audio/sinks$"]["GET"] = getAudioSinks;
     server.resource["^/api/preview$"]["GET"] = getPreview;
     server.resource["^/api/health$"]["GET"] = getHealth;
+    server.resource["^/api/crash-reports$"]["GET"] = getCrashReports;
+    server.resource["^/api/crash-reports/([0-9a-f.-]+)$"]["GET"] = getCrashReport;
     server.resource["^/api/web-client$"]["GET"] = getWebClient;
     server.resource["^/api/web-client$"]["POST"] = postWebClient;
     server.resource["^/api/host-commands$"]["GET"] = getHostCommands;
