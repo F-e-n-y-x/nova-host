@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Nova
+Comment=Start the Nova streaming host with the desktop
+# Desktops such as XFCE never start graphical-session.target, which the service waits for.
+# Starting it twice does nothing. To stop it: systemctl --user mask app-io.github.f_e_n_y_x.NovaHost.service
+Exec=sh -c "systemctl --user reset-failed app-io.github.f_e_n_y_x.NovaHost.service; exec systemctl --user start --no-block app-io.github.f_e_n_y_x.NovaHost.service"
+Icon=io.github.f_e_n_y_x.NovaHost
+Terminal=false
+NoDisplay=true

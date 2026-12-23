@@ -118,6 +118,24 @@ if command -v systemctl >/dev/null 2>&1; then
     echo "Enabling Nova user service for all users ($host_unit)."
     systemctl --global enable "$host_unit" 2>/dev/null \
       || echo "warning: could not enable $host_unit globally."
+
+    # First install (deb: no old version; rpm: 1): start it for whoever is at the desktop now, so
+    # the web UI answers straight away. An update leaves a running Nova, and its stream, alone.
+    if { [ "$1" = configure ] && [ -z "$2" ]; } || [ "$1" = 1 ] ; then
+      for runtime in /run/user/* ; do
+        uid=${runtime##*/}
+        [ -S "$runtime/bus" ] && [ "$uid" -ge 1000 ] 2>/dev/null || continue
+        name=$(id -nu "$uid" 2>/dev/null) || continue
+        user_systemctl() {
+          runuser -u "$name" -- env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" systemctl --user "$@"
+        }
+        if user_systemctl show-environment 2>/dev/null | grep -qE '^(WAYLAND_)?DISPLAY=' ; then
+          user_systemctl daemon-reload 2>/dev/null
+          user_systemctl start --no-block "$host_unit" 2>/dev/null \
+            && echo "Nova is starting for $name. Set it up at https://localhost:47990, or from a device on the same network."
+        fi
+      done
+    fi
   fi
 fi
 

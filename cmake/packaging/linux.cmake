@@ -348,6 +348,12 @@ endif()
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_FQDN}.desktop"
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/applications")
 if(NOT ${SUNSHINE_BUILD_APPIMAGE} AND NOT ${SUNSHINE_BUILD_FLATPAK})
+    if(NOT ${SUNSHINE_BUILD_HOMEBREW})
+        # Starts the service on desktops without systemd's graphical-session.target (XFCE, LXQt, i3...).
+        install(FILES "${CMAKE_SOURCE_DIR}/packaging/linux/${PROJECT_FQDN}.autostart.desktop"
+                DESTINATION "/etc/xdg/autostart"
+                RENAME "${PROJECT_FQDN}.desktop")
+    endif()
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_FQDN}.terminal.desktop"
             DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/applications")
     if(${SUNSHINE_ENABLE_KWIN})
