@@ -7,7 +7,6 @@
 </div>
 
 <div align="center">
-  <a href="https://github.com/F-e-n-y-x/nova-host/actions/workflows/nova-ci.yml"><img src="https://github.com/F-e-n-y-x/nova-host/actions/workflows/nova-ci.yml/badge.svg" alt="Nova CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-8b30d9?style=flat-square" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-linux%20first-a855f7?style=flat-square" alt="Linux first">
   <a href="https://github.com/jacksonpate/zenith"><img src="https://img.shields.io/badge/forked%20from-jacksonpate%2Fzenith-6d1fb8?style=flat-square" alt="Forked from Zenith"></a>
@@ -19,6 +18,8 @@
 Nova streams your Linux PC's desktop and games to phones, tablets and TVs. It works with any
 Moonlight client, and pairs best with [Nebula](https://github.com/F-e-n-y-x/nebula), its companion
 Android app.
+
+<a href="https://github.com/F-e-n-y-x/nebula"><img src="docs/images/banner-nebula.webp" width="100%" alt="Nova plays best with Nebula, the Android app for your phone, tablet and TV. Get Nebula."></a>
 
 ## Features
 
