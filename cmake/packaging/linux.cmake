@@ -215,8 +215,9 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "\
             acl, \
             openbox")
 # The display autopilot's universal VDD fallback needs the evdi DKMS module and
-# userspace library. Recommends (not Depends): installed by default, but their
-# absence never blocks the package — Fedora's equivalents live in RPM Fusion,
+# userspace library. Suggests, not Recommends: it is the last fallback, and when the
+# module does not build (a Clang-built kernel, missing headers) apt ends the whole
+# install with an error — Fedora's equivalents live in RPM Fusion,
 # so on RPM `nova-display setup` remains the bootstrap path.
 # The Virtual display desktop (nova-vd-session) uses Openbox, the tint2 panel, nemo-desktop icons,
 # ImageMagick for the wallpaper and dbus-run-session for its private session bus; without them
@@ -224,8 +225,8 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "\
 # without a window manager games on the Virtual display get no focus or fullscreen handling.
 # acl provides setfacl for 61-nova-host-vd-seat.rules (Virtual display mouse and keyboard).
 # ethtool lets the health panel read the Wake-on-LAN state.
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "evdi-dkms, libevdi1, python3, tint2, x11-xserver-utils, imagemagick, dbus-daemon | dbus-bin | dbus, ethtool")
-set(CPACK_DEBIAN_PACKAGE_SUGGESTS "nemo")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "python3, tint2, x11-xserver-utils, imagemagick, dbus-daemon | dbus-bin | dbus, ethtool")
+set(CPACK_DEBIAN_PACKAGE_SUGGESTS "evdi-dkms, libevdi1, nemo")
 set(CPACK_RPM_PACKAGE_REQUIRES "\
             ${CPACK_RPM_PLATFORM_PACKAGE_REQUIRES} \
             libcap >= 2.22, \
