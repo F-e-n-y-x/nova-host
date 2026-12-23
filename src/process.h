@@ -408,5 +408,24 @@ namespace proc {
    */
   void terminate_process_group(boost::process::v1::child &proc, boost::process::v1::group &group, std::chrono::seconds exit_timeout);
 
+  /**
+   * @brief Ask the user's running Steam client to close.
+   *
+   * @param steam_cmd The Steam command (vd_app_launch::steam_prefix()).
+   * @param env The desktop's environment.
+   * @return The error when the request couldn't be started.
+   */
+  std::error_code close_steam(const std::string &steam_cmd, boost::process::v1::environment &env);
+
+  /**
+   * @brief Start Steam on the desktop again once the old client is gone. Never waits: a client that
+   * is still closing is watched in the background.
+   *
+   * @param steam_cmd The Steam command.
+   * @param env The desktop's environment.
+   * @param old_pid The client that is closing, or 0.
+   */
+  void restore_desktop_steam(const std::string &steam_cmd, boost::process::v1::environment env, int old_pid);
+
   extern proc_t proc;
 }  // namespace proc

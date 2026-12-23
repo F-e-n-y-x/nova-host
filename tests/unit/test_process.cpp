@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -23,8 +24,10 @@
 
 // local includes
 #include <src/app_processes.h>
+#include <src/platform/common.h>
 #include <src/process.h>
 #include <src/utility.h>
+#include <src/vd_app_launch.h>
 
 namespace fs = std::filesystem;
 
@@ -464,6 +467,63 @@ TEST(ProcessTest, ACommandThatExitsAtOnceIsDetachedAndNotTracked) {
   p.terminate();
   EXPECT_EQ(p.running(), 0);
   EXPECT_TRUE(p.tracked());
+}
+
+TEST(ProcessTest, SteamComesBackToTheDesktopOnceTheOldClientHasClosed) {
+  if (vd_app_launch::find_steam("/proc")) {
+    GTEST_SKIP() << "a real Steam runs here; this test must not touch it";
+  }
+  // Stands in for Steam: runs until `-shutdown`, then needs a moment to save and exit.
+  temp_dir_t dir;
+  const auto steam = (dir.path / "steam").string();
+  std::ofstream {steam} << "#!/bin/sh\ncd '" << dir.path.string() << "'\necho \"$DISPLAY $*\" >> log\n"
+                        << "if [ \"$1\" = -shutdown ]; then touch stop; exit 0; fi\n"
+                        << "i=0; while [ ! -e stop ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\nsleep 1; rm -f stop\n";
+  fs::permissions(steam, fs::perms::owner_all);
+  const auto wait_for = [](const auto &done) {
+    for (int i = 0; i < 100 && !done(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds {100});
+    }
+    return done();
+  };
+  const auto on = [](const std::string &display) {
+    const auto s = vd_app_launch::find_steam("/proc");
+    return s && s->display == display;
+  };
+
+  boost::process::v1::environment env = boost::this_process::environment();
+  env["DISPLAY"] = ":20";
+  std::error_code ec;
+  boost::filesystem::path cwd {dir.path.string()};
+  auto child = platf::run_command(false, true, steam + " steam://rungameid/620", cwd, env, nullptr, ec, nullptr);
+  ASSERT_FALSE(ec);
+  std::thread reaper([&child]() {
+    std::error_code wait_ec;
+    child.wait(wait_ec);
+  });
+  const auto join = util::fail_guard([&reaper]() {
+    reaper.join();
+  });
+  ASSERT_TRUE(wait_for([&]() {
+    return on(":20");
+  }));
+  const int old_pid = vd_app_launch::find_steam("/proc")->pid;
+
+  env["DISPLAY"] = ":0";
+  ASSERT_FALSE(proc::close_steam(steam, env));
+  const auto start = std::chrono::steady_clock::now();
+  proc::restore_desktop_steam(steam, env, old_pid);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::milliseconds {500}) << "ending a game must not wait for Steam";
+
+  EXPECT_TRUE(wait_for([&]() {
+    std::ifstream log {dir.path / "log"};
+    const std::string text {std::istreambuf_iterator<char> {log}, std::istreambuf_iterator<char> {}};
+    return text.ends_with(":0 -shutdown\n:0 -silent\n") && on(":0");
+  })) << "Steam runs on the desktop again";
+  EXPECT_FALSE(proc::close_steam(steam, env));
+  EXPECT_TRUE(wait_for([]() {
+    return !vd_app_launch::find_steam("/proc");
+  }));
 }
 
 TEST(ProcessTest, EndingCountsAsNotRunningWhileTheAppIsStillClosing) {

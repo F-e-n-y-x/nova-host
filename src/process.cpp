@@ -525,64 +525,54 @@ namespace proc {
     }
   }
 
-  namespace {
-    /**
-     * @brief Ask the user's running Steam client to close.
-     *
-     * @param steam_cmd The Steam command (vd_app_launch::steam_prefix()).
-     * @param env The desktop's environment.
-     * @return The error when the request couldn't be started.
-     */
-    std::error_code close_steam(const std::string &steam_cmd, boost::process::v1::environment &env) {
-      std::error_code ec;
-      const auto command = steam_cmd + " -shutdown";
-      auto working_dir = find_working_directory(command, env);
-      auto child = platf::run_command(false, true, command, working_dir, env, nullptr, ec, nullptr);
-      if (!ec) {
-        reap_in_background(std::move(child));
-      }
-      return ec;
+  std::error_code close_steam(const std::string &steam_cmd, boost::process::v1::environment &env) {
+    std::error_code ec;
+    const auto command = steam_cmd + " -shutdown";
+    auto working_dir = find_working_directory(command, env);
+    auto child = platf::run_command(false, true, command, working_dir, env, nullptr, ec, nullptr);
+    if (!ec) {
+      reap_in_background(std::move(child));
     }
+    return ec;
+  }
 
-    void start_desktop_steam(const std::string &steam_cmd, boost::process::v1::environment &env) {
-      if (vd_app_launch::find_steam("/proc")) {
-        return;  // already back, or started by the next game
-      }
-      // In a scope of its own, so restarting Nova's service doesn't take the desktop's Steam with it.
-      const auto command = (boost::process::v1::search_path("systemd-run").empty() ? ""s : "systemd-run --user --scope --quiet --collect "s) + steam_cmd + " -silent";
-      BOOST_LOG(info) << "Starting Steam on the desktop again: ["sv << command << ']';
-      std::error_code ec;
-      auto working_dir = find_working_directory(steam_cmd, env);
-      auto child = platf::run_command(false, true, command, working_dir, env, nullptr, ec, nullptr);
-      if (ec) {
-        BOOST_LOG(warning) << "Couldn't start Steam on the desktop again: "sv << ec.message();
-      } else {
-        reap_in_background(std::move(child));
-      }
+  static void start_desktop_steam(const std::string &steam_cmd, boost::process::v1::environment &env) {
+    // In a scope of its own, so restarting Nova's service doesn't take the desktop's Steam with it.
+    const char *runtime = std::getenv("XDG_RUNTIME_DIR");
+    const bool scope = runtime && vd_app_launch::bus_reachable("unix:path="s + runtime + "/bus") && !boost::process::v1::search_path("systemd-run").empty();
+    const auto command = (scope ? "systemd-run --user --scope --quiet --collect "s : ""s) + steam_cmd + " -silent";
+    BOOST_LOG(info) << "Starting Steam on the desktop again: ["sv << command << ']';
+    std::error_code ec;
+    auto working_dir = find_working_directory(steam_cmd, env);
+    auto child = platf::run_command(false, true, command, working_dir, env, nullptr, ec, nullptr);
+    if (ec) {
+      BOOST_LOG(warning) << "Couldn't start Steam on the desktop again: "sv << ec.message();
+    } else {
+      reap_in_background(std::move(child));
     }
+  }
 
-    /**
-     * @brief Start Steam on the desktop again once the old client is gone. Never waits: a client that
-     * is still closing is watched in the background.
-     *
-     * @param steam_cmd The Steam command.
-     * @param env The desktop's environment.
-     * @param old_pid The client that is closing, or 0.
-     */
-    void restore_desktop_steam(const std::string &steam_cmd, boost::process::v1::environment env, const int old_pid) {
-      if (old_pid == 0 || vd_app_launch::wait_exited("/proc", old_pid, 0ms)) {
-        start_desktop_steam(steam_cmd, env);
+  void restore_desktop_steam(const std::string &steam_cmd, boost::process::v1::environment env, const int old_pid) {
+    if (!vd_app_launch::find_steam("/proc")) {
+      start_desktop_steam(steam_cmd, env);
+      return;
+    }
+    std::thread([steam_cmd, env = std::move(env), old_pid]() mutable {
+      if (old_pid != 0 && !vd_app_launch::wait_exited("/proc", old_pid, 60s)) {
+        BOOST_LOG(warning) << "Steam didn't close within a minute, so it wasn't started on the desktop again"sv;
         return;
       }
-      std::thread([steam_cmd, env = std::move(env), old_pid]() mutable {
-        if (vd_app_launch::wait_exited("/proc", old_pid, 60s)) {
+      // The `steam -shutdown` helper counts as a Steam too and may outlive the client for a moment.
+      // One that stays was started by the next game or the user.
+      for (int i = 0; i < 100; ++i) {
+        if (!vd_app_launch::find_steam("/proc")) {
           start_desktop_steam(steam_cmd, env);
-        } else {
-          BOOST_LOG(warning) << "Steam didn't close within a minute, so it wasn't started on the desktop again"sv;
+          return;
         }
-      }).detach();
-    }
-  }  // namespace
+        std::this_thread::sleep_for(100ms);
+      }
+    }).detach();
+  }
 
   boost::process::v1::environment proc_t::desktop_env() {
     auto env = _env;
