@@ -7,14 +7,12 @@
 #include <memory>
 #include <utility>
 
-// platform includes
-#ifdef SUNSHINE_BUILD_X11
-  #include <X11/Xlib.h>
-#endif
-
 // local includes
 #include "src/platform/virtualhid_input.h"
 #include "src/virtual_display.h"
+#ifdef SUNSHINE_BUILD_X11
+  #include "src/platform/linux/xcb_display.h"
+#endif
 
 using namespace std::literals;
 
@@ -39,34 +37,12 @@ namespace platf {
   std::optional<util::point_t> get_mouse_loc(input_t & /*input*/) {
 #ifdef SUNSHINE_BUILD_X11
     // The pointer that matters is the one on the display being streamed.
-    Display *display = nullptr;
-    {
-      virtual_display::scoped_x_env_t scope {virtual_display::capture_target()};
-      display = XOpenDisplay(nullptr);
-    }
-    if (!display) {
+    const auto display = x_display::display_t::open(virtual_display::capture_target());
+    const auto at = display ? display->pointer() : std::nullopt;
+    if (!at) {
       return std::nullopt;
     }
-
-    const auto root = DefaultRootWindow(display);
-    Window root_return {};
-    Window child_return {};
-    int root_x = 0;
-    int root_y = 0;
-    int window_x = 0;
-    int window_y = 0;
-    unsigned int mask = 0;
-    const auto queried = XQueryPointer(display, root, &root_return, &child_return, &root_x, &root_y, &window_x, &window_y, &mask);
-    XCloseDisplay(display);
-
-    if (!queried) {
-      return std::nullopt;
-    }
-
-    return util::point_t {
-      static_cast<double>(root_x),
-      static_cast<double>(root_y)
-    };
+    return util::point_t {static_cast<double>(at->x), static_cast<double>(at->y)};
 #else
     return std::nullopt;
 #endif
