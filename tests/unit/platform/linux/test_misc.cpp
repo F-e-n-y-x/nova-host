@@ -12,14 +12,13 @@
   #include <string>
 
   // platform includes
-  #include <csignal>
-  #include <sys/wait.h>
   #include <unistd.h>
 
   // lib includes
   #include <gtest/gtest.h>
 
   // local includes
+  #include "../../../tests_child_process.h"
   #include "src/logging.h"
   #include "src/platform/common.h"
   #include "src/platform/linux/misc.h"
@@ -123,54 +122,55 @@ TEST(EncoderReenumeration, AnUnchangedGpuNeverAsksForAReprobe) {
 
 namespace {
   /**
-   * @brief Exit status of a child that installs the logout hook for @p display and then exit(1)s
-   *        the way Qt's xcb does when its X connection breaks.
+   * @brief Install the logout hook for @p display, then exit(1) the way Qt's xcb does when its X
+   *        connection breaks.
    */
-  int exit_status_after_toolkit_exit(const std::string &display) {
-    const pid_t pid = fork();
-    if (pid == 0) {
-      platf::exit_cleanly_when_display_lost(display, []() {
-        return false;
-      });
-      std::exit(1);
-    }
-    int status = 0;
-    waitpid(pid, &status, 0);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  [[noreturn]] void toolkit_exit(const std::string &display) {
+    platf::exit_cleanly_when_display_lost(display, []() {
+      return false;
+    });
+    std::exit(1);
   }
+
+  /// Runs in a fresh process: a forked copy has no log thread, so flushing the log never returns.
+  struct DesktopLogout: testing::Test {
+    void SetUp() override {
+      GTEST_FLAG_SET(death_test_style, "threadsafe");
+    }
+  };
 }  // namespace
 
-TEST(DesktopLogout, ToolkitExitAfterTheDisplayIsGoneIsClean) {
+TEST_F(DesktopLogout, ToolkitExitAfterTheDisplayIsGoneIsClean) {
   // No X server listens on this number: the desktop session ended.
-  EXPECT_EQ(exit_status_after_toolkit_exit(":4093"), 0);
+  EXPECT_EXIT(toolkit_exit(":4093"), testing::ExitedWithCode(0), "");
 }
 
-TEST(DesktopLogout, ToolkitExitWithTheDisplayStillUpKeepsItsFailure) {
+TEST_F(DesktopLogout, ToolkitExitWithTheDisplayStillUpKeepsItsFailure) {
   if (std::system("command -v Xvfb >/dev/null") != 0) {
     GTEST_SKIP() << "Xvfb not installed";
   }
-  int fds[2];
-  ASSERT_EQ(pipe(fds), 0);
-  const pid_t xvfb = fork();
-  if (xvfb == 0) {
-    close(fds[0]);
-    const auto fd = std::to_string(fds[1]);
-    execlp("Xvfb", "Xvfb", "-displayfd", fd.c_str(), "-nolisten", "tcp", "-screen", "0", "64x64x24", nullptr);
-    _exit(127);
-  }
-  close(fds[1]);
-  char number[16] {};
-  const auto n = read(fds[0], number, sizeof(number) - 1);
-  close(fds[0]);
-  ASSERT_GT(n, 0) << "Xvfb didn't start";
-  const std::string display = ":" + std::string {number, static_cast<std::size_t>(n)}.substr(0, std::string {number}.find('\n'));
+  const auto start_x = []() {
+    return child_process::start({"Xvfb", "-displayfd", "@FD@", "-nolisten", "tcp", "-screen", "0", "64x64x24"});
+  };
 
-  EXPECT_TRUE(platf::x_display_reachable(display));
-  EXPECT_EQ(exit_status_after_toolkit_exit(display), 1) << "a real failure still lets systemd restart Nova";
+  // A real failure still lets systemd restart Nova.
+  EXPECT_EXIT(
+    {
+      const auto x = start_x();
+      if (x.line.empty()) {
+        _exit(77);
+      }
+      toolkit_exit(":" + x.line);
+    },
+    testing::ExitedWithCode(1),
+    ""
+  );
 
-  kill(xvfb, SIGTERM);
-  waitpid(xvfb, nullptr, 0);
-  EXPECT_FALSE(platf::x_display_reachable(display));
+  const auto x = start_x();
+  ASSERT_FALSE(x.line.empty()) << "Xvfb didn't start";
+  EXPECT_TRUE(platf::x_display_reachable(":" + x.line));
+  child_process::stop(x);
+  EXPECT_FALSE(platf::x_display_reachable(":" + x.line));
 }
 
 #endif  // __linux__
