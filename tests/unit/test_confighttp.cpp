@@ -2241,6 +2241,28 @@ TEST_F(ConfigHttpSessionTest, PasswordChangeRevokesSessions) {
   config::sunshine.credentials_file = saved_credentials_file;
 }
 
+// Test: on a new host the first password can be set from this PC, without signing in
+TEST_F(ConfigHttpSessionTest, FirstPasswordCanBeSetOnThisPc) {
+  const auto saved_credentials_file = config::sunshine.credentials_file;
+  config::sunshine.credentials_file = (test_web_dir / "credentials.json").string();
+  config::sunshine.username.clear();
+  const nlohmann::json body {{"newUsername", "owner"}, {"newPassword", "newpass1"}, {"confirmNewPassword", "newpass1"}};
+  const auto response = client->request("POST", "/api/password", body.dump(), {{"Origin", same_origin()}, {"Content-Type", "application/json"}});
+  EXPECT_EQ(response->status_code, "200 OK") << response->content.string();
+  EXPECT_EQ(config::sunshine.username, "owner");
+  config::sunshine.credentials_file = saved_credentials_file;
+}
+
+// Test: another device on the network must not be able to claim a new host
+TEST(FirstPassword, OnlyThisPcMaySetIt) {
+  EXPECT_TRUE(confighttp::may_set_first_password("127.0.0.1"));
+  EXPECT_TRUE(confighttp::may_set_first_password("::1"));
+  EXPECT_FALSE(confighttp::may_set_first_password("192.168.1.20"));
+  EXPECT_FALSE(confighttp::may_set_first_password("fe80::1"));
+  EXPECT_FALSE(confighttp::may_set_first_password("100.64.0.5"));
+  EXPECT_FALSE(confighttp::may_set_first_password("8.8.8.8"));
+}
+
 // Test: a session made under other credentials (changed outside the web UI) is void
 TEST_F(ConfigHttpSessionTest, SessionIsBoundToCredentials) {
   const auto token = login_token();

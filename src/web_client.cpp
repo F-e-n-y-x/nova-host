@@ -343,6 +343,11 @@ namespace web_client {
       l.tls_key,
       "--allow",
       l.allow,
+  #if defined(__linux__) || defined(__FreeBSD__)
+      // Nova's own pid: the gateway exits if it was orphaned before it could watch its parent.
+      "--parent-pid",
+      std::to_string(::getpid()),
+  #endif
     };
   }
 

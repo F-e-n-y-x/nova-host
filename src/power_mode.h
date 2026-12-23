@@ -220,6 +220,14 @@ namespace power_mode {
   void recover_at_startup();
 
   /**
+   * @brief Put the power mode back right away as Nova exits (clean stop, SIGTERM or tray Quit).
+   *
+   * The session-end hook restores on a detached worker that dies with the process, so a stop
+   * mid-stream or during a linger would leave PowerMizer at maximum until the next start.
+   */
+  void shutdown();
+
+  /**
    * @brief Whether the power mode should be on for a stream.
    *
    * @param setting_enabled The host setting (config `power_mode`).

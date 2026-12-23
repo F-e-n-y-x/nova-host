@@ -140,6 +140,7 @@ namespace config {
     std::string virtual_display;  ///< Nova: "headless_x" (default) gives Virtual display streams their own X server; "off" sends them through display_follow_cmd.
     std::string virtual_display_wm;  ///< Nova: window manager started on the virtual display ("openbox"), empty for none.
     std::string virtual_display_session;  ///< Nova: "desktop" (default) runs Nova's desktop session (wallpaper, icons, panel, menu) on the virtual display; "bare" only the window manager.
+    std::string virtual_display_steam;  ///< Nova: a Steam game launched on the virtual display while Steam is open on another display: "restart" (default) moves Steam over, "refuse" fails the launch with a message, "desktop" lets it open where Steam is.
     int virtual_display_linger;  ///< Nova: seconds the virtual display, its app and a Mirror switch outlive the last disconnect (a quick reconnect resumes them); 0 = tear down at once.
     int virtual_display_fps_cap;  ///< Nova: frame cap for apps on the virtual display: 0 = the client's frame rate, -1 = none, >0 = that rate.
     std::string encoder;  ///< Encoder backend name selected by configuration.
@@ -487,6 +488,28 @@ namespace config {
    * @return Parsed configuration key-value entries.
    */
   std::unordered_map<std::string, std::string> parse_config(const std::string_view &file_content);
+
+  /**
+   * @brief Whether a key is one of the fields the web UI only receives from getConfig (never a setting).
+   *
+   * Older web UIs saved them back into the file, which then warned on every start.
+   *
+   * @param key Config key.
+   * @return True for `username`, `platform`, `status` and `version`.
+   */
+  bool is_response_only_key(std::string_view key);
+
+  /**
+   * @brief Write new settings into the existing config text, keeping the owner's comments.
+   *
+   * A setting already in the file is updated in place, one missing from @p settings is
+   * dropped (back to its default), a new one is appended. Comments and blank lines stay.
+   *
+   * @param current The config file as it is.
+   * @param settings Every setting to keep, in the order to append new ones.
+   * @return The new file contents.
+   */
+  std::string merge_config(std::string_view current, const std::vector<std::pair<std::string, std::string>> &settings);
 
   /**
    * @brief Persist a configuration option when the active file does not already define it.

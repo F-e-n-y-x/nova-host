@@ -8,19 +8,18 @@ import { useI18n } from 'vue-i18n'
 import NvPage from './nova/components/NvPage.vue'
 import PairSteps from './nova/pair/PairSteps.vue'
 import PairForm from './nova/pair/PairForm.vue'
-import { getConfig } from './nova/api'
+import { getConfig, getHostInfo } from './nova/api'
 import { usePendingPairings } from './nova/devices/usePendingPairings'
 
 const { t } = useI18n()
 const hostName = shallowRef('')
+const addresses = shallowRef([])
 const { requests, loaded, failed, refresh } = usePendingPairings({ interval: 2000 })
 
 onMounted(async () => {
-  try {
-    hostName.value = (await getConfig()).sunshine_name || ''
-  } catch {
-    hostName.value = ''
-  }
+  const [config, info] = await Promise.all([getConfig().catch(() => ({})), getHostInfo()])
+  hostName.value = config.sunshine_name || info.name || ''
+  addresses.value = info.addresses || []
 })
 </script>
 
@@ -29,7 +28,7 @@ onMounted(async () => {
     <div class="nv-pair">
       <PairForm :requests="requests" :loaded="loaded" :failed="failed" :host-name="hostName"
                 @changed="refresh" @retry="refresh" />
-      <PairSteps :host-name="hostName" />
+      <PairSteps :host-name="hostName" :addresses="addresses" />
     </div>
   </NvPage>
 </template>

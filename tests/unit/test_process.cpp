@@ -7,6 +7,7 @@
 
 // standard includes
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -15,6 +16,8 @@
 #include <vector>
 
 #ifdef __linux__
+  #include <spawn.h>
+  #include <sys/wait.h>
   #include <unistd.h>
 #endif
 
@@ -24,6 +27,51 @@
 #include <src/utility.h>
 
 namespace fs = std::filesystem;
+
+namespace proc {
+  // Internal to process.cpp; declared here to test it.
+  boost::filesystem::path find_working_directory(const std::string &cmd, boost::process::v1::environment &env);
+}  // namespace proc
+
+#ifndef _WIN32
+TEST(ProcessTest, UnavailableLocaleDoesNotAbortCommandLookup) {
+  const char *original = std::getenv("LC_ALL");
+  const std::optional<std::string> saved = original ? std::optional<std::string> {original} : std::nullopt;
+  const auto restore = util::fail_guard([&saved]() {
+    if (saved.has_value()) {
+      setenv("LC_ALL", saved->c_str(), 1);
+    } else {
+      unsetenv("LC_ALL");
+    }
+  });
+  setenv("LC_ALL", "xx_INVALID.UTF-8", 1);
+
+  boost::process::v1::environment env;
+  env["PATH"] = "/usr/bin:/bin";
+
+  boost::filesystem::path working_dir;
+  EXPECT_NO_THROW(working_dir = proc::find_working_directory("sh -c true", env));
+  EXPECT_FALSE(working_dir.empty());
+}
+
+TEST(ProcessTest, ResolvesRelativeCommandsFromTheChildPath) {
+  const auto bin_dir = fs::temp_directory_path() / "sunshine_find_working_directory_test";  // NOSONAR(cpp:S5443): safe for tests
+  fs::create_directories(bin_dir);
+  const auto cleanup = util::fail_guard([&bin_dir]() {
+    std::error_code ec;
+    fs::remove_all(bin_dir, ec);
+  });
+  const auto executable = bin_dir / "sunshine-path-probe";
+  std::ofstream(executable) << "#!/bin/sh\n";
+  fs::permissions(executable, fs::perms::owner_all);
+
+  boost::process::v1::environment env;
+  env["PATH"] = bin_dir.string();
+
+  EXPECT_EQ(proc::find_working_directory("sunshine-path-probe --flag", env), boost::filesystem::path(bin_dir.string()));
+  EXPECT_TRUE(proc::find_working_directory("sunshine-missing-probe", env).empty());
+}
+#endif
 
 TEST(ProcessTest, PrepareCommand) {
 #ifdef SUNSHINE_BUILD_FLATPAK
@@ -462,8 +510,13 @@ TEST(ProcessTest, AGameWhoseWineHelpersLingerEndsWithinSeconds) {
   const auto start = std::chrono::steady_clock::now();
   std::this_thread::sleep_for(std::chrono::milliseconds {1200});
   EXPECT_EQ(p.running(), 1) << "the game runs";
-  const auto ended = wait_running(p, 0, std::chrono::seconds {12});
+  bool ended = false;
+  while (!ended && std::chrono::steady_clock::now() - start < std::chrono::seconds {12}) {
+    std::this_thread::sleep_for(std::chrono::milliseconds {500});
+    ended = p.end_lingering_game();  // the app watcher's job in Nova
+  }
   ASSERT_TRUE(ended) << "wineserver kept the app alive";
+  EXPECT_EQ(p.running(), 0);
   const auto after = std::chrono::steady_clock::now() - start;
   EXPECT_GE(after, std::chrono::seconds {2} + app_processes::linger_t::grace) << "not before the game exited and the grace period passed";
   EXPECT_LE(after, std::chrono::seconds {9});
@@ -476,4 +529,93 @@ TEST(ProcessTest, AGameWhoseWineHelpersLingerEndsWithinSeconds) {
     EXPECT_EQ(proc.argv.front().find(tmp.path.string()), std::string::npos) << "left running: " << proc.argv.front();
   }
 }
+TEST(ProcessTest, CheckingTheAppLeavesOtherChildrenToTheirOwners) {
+  // running() is polled from several threads every few ms. It used to reap every exited child of
+  // Nova, so a helper's own wait (clipboard tool, xrandr, prep command) got ECHILD and failed.
+  auto p = make_proc(proc::ctx_t {});  // Desktop: no command
+  auto stop = util::fail_guard([&p]() {
+    p.terminate();
+  });
+  auto session = std::make_shared<rtsp_stream::launch_session_t>();
+  ASSERT_EQ(p.execute(1, session), 0);
+
+  pid_t pid = 0;
+  const char *argv[] {"/bin/sh", "-c", "exit 3", nullptr};
+  ASSERT_EQ(posix_spawn(&pid, argv[0], nullptr, nullptr, const_cast<char **>(argv), environ), 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds {300});  // the helper has exited
+  EXPECT_EQ(p.running(), 1);
+  int status = 0;
+  ASSERT_EQ(waitpid(pid, &status, 0), pid) << "running() reaped a child it didn't start";
+  EXPECT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 3);
+}
+
+TEST(ProcessTest, DetachedCommandsAndEndedAppsLeaveNoZombies) {
+  // Without a catch-all reaper, the children Nova lets go of must still be waited for.
+  const auto our_zombies = []() {
+    std::vector<int> pids;
+    for (const auto &proc : app_processes::snapshot()) {
+      if (proc.ppid == ::getpid() && proc.state == 'Z') {
+        pids.push_back(proc.pid);
+      }
+    }
+    return pids;
+  };
+  const auto before = our_zombies();
+  auto app = command_app("Game", "/bin/sleep 30");
+  app.detached = {"/bin/true"};
+  auto p = make_proc(app);
+  auto session = std::make_shared<rtsp_stream::launch_session_t>();
+  ASSERT_EQ(p.execute(1, session), 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds {300});
+  p.terminate();
+  std::this_thread::sleep_for(std::chrono::milliseconds {300});
+  EXPECT_EQ(our_zombies(), before) << "a detached command or the ended app was never waited for";
+}
+
+TEST(ProcessTest, TwoThreadsQuittingTheSameAppUndoItOnce) {
+  // /cancel, the web UI's "Close app" and the app exiting by itself can all end the app at once.
+  temp_dir_t tmp;
+  const auto undo_log = tmp.path / "undo.log";
+  auto app = command_app("Game", "/bin/sleep 30");
+  app.prep_cmds.emplace_back("/bin/true", "/bin/sh -c \"echo undo >> '" + undo_log.string() + "'; sleep 0.5\"", false);
+  auto p = make_proc(app);
+  auto session = std::make_shared<rtsp_stream::launch_session_t>();
+  ASSERT_EQ(p.execute(1, session), 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds {300});
+  ASSERT_EQ(p.running(), 1);
+
+  std::thread first {[&p]() {
+    p.terminate();
+  }};
+  std::this_thread::sleep_for(std::chrono::milliseconds {50});
+  std::thread second {[&p]() {
+    p.terminate();
+  }};
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_EQ(p.running(), 0) << "the app is being quit";
+  EXPECT_LT(std::chrono::steady_clock::now() - asked, std::chrono::milliseconds {200}) << "running() must not wait for terminate()";
+  first.join();
+  second.join();
+
+  std::ifstream in {undo_log};
+  int lines = 0;
+  for (std::string line; std::getline(in, line);) {
+    ++lines;
+  }
+  EXPECT_EQ(lines, 1) << "the undo command ran more than once";
+  EXPECT_EQ(p.running(), 0);
+}
 #endif
+
+TEST(ProcAppGamepad, GamesNovaStartsGetXboxUnlessTheyPickAType) {
+  using enum nova_perf::launcher_e;
+  EXPECT_EQ(proc::app_gamepad_choice("", proton), "game");
+  EXPECT_EQ(proc::app_gamepad_choice("", command), "game");
+  EXPECT_EQ(proc::app_gamepad_choice("", lutris), "game");
+  // Steam Input serves PlayStation pads to Steam games; the desktop keeps the client's type.
+  EXPECT_EQ(proc::app_gamepad_choice("", steam), "");
+  EXPECT_EQ(proc::app_gamepad_choice("", none), "");
+  EXPECT_EQ(proc::app_gamepad_choice("ds5", proton), "ds5");
+  EXPECT_EQ(proc::app_gamepad_choice("switch", steam), "switch");
+}

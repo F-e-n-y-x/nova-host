@@ -270,6 +270,30 @@ TEST(NovaPerf, StreamSettingUpdatesAreStrict) {
   EXPECT_THROW(apply_update(start, {{"power", true}}), std::invalid_argument);
 }
 
+TEST(NovaPerf, ControllerTypeIsStoredValidatedAndAsksForNativeSony) {
+  auto app = proton_game();
+  store(app, {.gamepad = "ds5"});
+  EXPECT_EQ(app["nova-perf"], (nlohmann::json {{"gamepad", "ds5"}}));
+  EXPECT_EQ(for_app(app).gamepad, "ds5");
+  EXPECT_FALSE(is_default(for_app(app)));
+  EXPECT_EQ(to_json({})["gamepad"], "auto");
+
+  // Auto and hand-edited unknown words mean "no setting".
+  app["nova-perf"] = {{"gamepad", "auto"}};
+  EXPECT_TRUE(is_default(for_app(app)));
+  app["nova-perf"] = {{"gamepad", "gamecube"}};
+  EXPECT_TRUE(is_default(for_app(app)));
+
+  EXPECT_EQ(apply_update({}, {{"gamepad", "xbox"}}).gamepad, "xbox");
+  EXPECT_EQ(apply_update({.gamepad = "switch"}, {{"gamepad", "auto"}}).gamepad, "");
+  EXPECT_THROW(apply_update({}, {{"gamepad", "gamecube"}}), std::invalid_argument);
+  EXPECT_THROW(apply_update({}, {{"gamepad", 1}}), std::invalid_argument);
+
+  // A PlayStation choice keeps the pad a native Sony device in Proton; others leave it alone.
+  EXPECT_EQ(value_of(build_env({.gamepad = "ds4"}, launcher_e::proton, std::nullopt), "NOVA_PROTON_NATIVE_SONY"), "1");
+  EXPECT_TRUE(build_env({.gamepad = "xbox"}, launcher_e::proton, std::nullopt).empty());
+}
+
 TEST(NovaPerf, PowerOverrideAndBitrateCap) {
   EXPECT_EQ(power_override({}), std::nullopt);
   EXPECT_EQ(power_override({.power = power_e::performance}), true);

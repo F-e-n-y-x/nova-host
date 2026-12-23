@@ -74,6 +74,9 @@ export const PERF_LIMITS = { fpsCap: 1000, fsr: 5, minBitrateMbps: 0.5, maxBitra
 /** Power modes a profile can ask for ('default' follows the host's power mode setting). */
 export const PERF_POWER_MODES = ['default', 'performance', 'balanced']
 
+/** Virtual controller types a game can ask for ('auto': Xbox for games, see docs/configuration.md). */
+export const PERF_GAMEPADS = ['auto', 'xbox', 'ds5', 'ds4', 'switch']
+
 /**
  * How the host starts an app, like src/nova_perf.cpp launcher_of(). Launch variables (frame rate
  * limit, FSR, sharpening, overlay) don't reach games Steam starts; the stream settings apply anyway.
@@ -96,7 +99,7 @@ export function perfLauncher(app) {
  * saved before it existed keep the FSR, frame rate limit and MangoHud options `nova-compat` held.
  *
  * @param {object} [app] Stored application.
- * @returns {{fps_cap: number|null, fsr: string, vkbasalt: boolean, vkbasalt_cas: number, mangohud: boolean, bitrate_mbps: number|null, power: string}} Form state.
+ * @returns {{fps_cap: number|null, fsr: string, vkbasalt: boolean, vkbasalt_cas: number, mangohud: boolean, bitrate_mbps: number|null, power: string, gamepad: string}} Form state.
  */
 export function perfForm(app = {}) {
   const stored = app?.['nova-perf'] && typeof app['nova-perf'] === 'object'
@@ -111,6 +114,7 @@ export function perfForm(app = {}) {
     mangohud: stored.mangohud === true,
     bitrate_mbps: kbps > 0 ? kbps / 1000 : null,
     power: PERF_POWER_MODES.includes(stored.power) ? stored.power : 'default',
+    gamepad: PERF_GAMEPADS.includes(stored.gamepad) ? stored.gamepad : 'auto',
   }
 }
 
@@ -135,6 +139,7 @@ export function perfPayload(form) {
     out.bitrate_kbps = Math.round(Math.min(PERF_LIMITS.maxBitrateMbps, Math.max(PERF_LIMITS.minBitrateMbps, mbps)) * 1000)
   }
   if (form?.power === 'performance' || form?.power === 'balanced') out.power = form.power
+  if (PERF_GAMEPADS.includes(form?.gamepad) && form.gamepad !== 'auto') out.gamepad = form.gamepad
   return Object.keys(out).length ? out : null
 }
 
@@ -152,6 +157,17 @@ export function perfSummary(app) {
   if (p.vkbasalt) parts.push('CAS')
   if (p.bitrate_kbps) parts.push(`${p.bitrate_kbps / 1000} Mbps`)
   return parts
+}
+
+/**
+ * Whether an app's command runs Steam (`steam ...` or the Steam Flatpak), like src/vd_app_launch.cpp steam_prefix().
+ *
+ * @param {object} app Application or form.
+ * @returns {boolean} True for Steam launches.
+ */
+export function runsSteam(app) {
+  const cmd = String(app?.cmd ?? '')
+  return /(^|[\s/])steam(\s|$)/.test(cmd) || cmd.includes('com.valvesoftware.Steam')
 }
 
 /** Seconds the host waits for app processes to exit when no timeout is stored. */
@@ -179,6 +195,7 @@ export function newAppForm() {
     detached: [],
     'image-path': '',
     'nova-perf': perfForm(),
+    'nova-vd-steam': '',
   }
 }
 
@@ -208,6 +225,7 @@ export function formFromApp(app, index, platform) {
   form['wait-all'] = form['wait-all'] ?? true
   form['exit-timeout'] = form['exit-timeout'] ?? DEFAULT_EXIT_TIMEOUT
   form['nova-perf'] = perfForm(app)
+  form['nova-vd-steam'] = ['restart', 'refuse', 'desktop'].includes(form['nova-vd-steam']) ? form['nova-vd-steam'] : ''
   if (isWindowsGame(form)) form['nova-compat'] = compatForm(form['nova-compat'])
   return form
 }
@@ -278,6 +296,7 @@ export function buildPayload(form) {
     if (compat) payload['nova-compat'] = compat
     else delete payload['nova-compat']
   }
+  if (!payload['nova-vd-steam']) delete payload['nova-vd-steam']
   if (payload['nova-perf']) {
     const perf = perfPayload(payload['nova-perf'])
     if (perf) payload['nova-perf'] = perf

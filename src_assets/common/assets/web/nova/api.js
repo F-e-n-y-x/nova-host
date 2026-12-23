@@ -58,6 +58,19 @@ export function getConfig(refresh = false) {
 }
 
 /**
+ * What the host says about itself (/api/host/info): `name`, `addresses` and more.
+ *
+ * @returns {Promise<object>} The document; empty on hosts without it.
+ */
+export async function getHostInfo() {
+  try {
+    return (await fetchJson('./api/host/info')) || {}
+  } catch {
+    return {}
+  }
+}
+
+/**
  * Track an async load with `data`, `error` and `loading` refs.
  *
  * @param {() => Promise<any>} loader Function that returns the data.

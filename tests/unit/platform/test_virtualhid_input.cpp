@@ -106,6 +106,7 @@ namespace {
      */
     void SetUp() override {
       original_input = config::input;
+      platf::virtualhid::set_app_gamepad(""sv);
       context_ = std::make_unique<platf::virtualhid::input_context_t>(lvh::BackendKind::fake);
       client_ = std::make_unique<platf::virtualhid::client_context_t>(*context_);
       const auto *test_info = ::testing::UnitTest::GetInstance()->current_test_info();
@@ -127,6 +128,7 @@ namespace {
       context_.reset();
       feedback_queue_.reset();
       config::input = std::move(original_input);
+      platf::virtualhid::set_app_gamepad(""sv);
     }
 
     /**
@@ -308,7 +310,7 @@ TEST_F(VirtualHidDeviceTest, AllocatesManualProfileAndTranslatesFullState) {
   EXPECT_EQ(context()->runtime->active_device_count(), active_devices_before_gamepad + 1);
 
   EXPECT_EQ(adapter->gamepad()->profile().gamepad_kind, lvh::GamepadProfileKind::dualsense);
-  EXPECT_TRUE(adapter->gamepad()->profile().name.starts_with("Sunshine "));
+  EXPECT_EQ(adapter->gamepad()->profile().name, "Nova PS5 Controller");
   const auto &metadata = adapter->gamepad()->metadata();
   EXPECT_EQ(metadata.global_index, 1);
   EXPECT_EQ(metadata.client_relative_index, 4);
@@ -503,6 +505,53 @@ INSTANTIATE_TEST_SUITE_P(
     motion_profile_case_t {"Ds4NoMotionKeepsXbox", "ds4", LI_CTYPE_XBOX, 0, lvh::GamepadProfileKind::xbox_series}
   ),
   [](const ::testing::TestParamInfo<motion_profile_case_t> &info) {
+    return info.param.name;
+  }
+);
+
+namespace {
+  /**
+   * @brief Nova: controller type for a running app, against the global setting and client pad.
+   */
+  struct app_gamepad_case_t {
+    const char *name;  ///< Stable parameter name.
+    const char *app;  ///< set_app_gamepad() choice.
+    const char *gamepad;  ///< Global `gamepad` setting.
+    std::uint8_t type;  ///< Client-reported controller type.
+    std::uint16_t capabilities;  ///< Client-reported capability flags.
+    lvh::GamepadProfileKind expected;  ///< Expected libvirtualhid profile.
+  };
+
+  class VirtualHidAppGamepadTest:
+      public VirtualHidDeviceTest,
+      public ::testing::WithParamInterface<app_gamepad_case_t> {};
+}  // namespace
+
+TEST_P(VirtualHidAppGamepadTest, SelectsProfileForRunningApp) {
+  const auto &test_case = GetParam();
+  platf::virtualhid::set_app_gamepad(test_case.app);
+  auto *adapter = allocate_gamepad(test_case.gamepad, test_case.type, test_case.capabilities);
+  ASSERT_NE(adapter, nullptr);
+  ASSERT_NE(adapter->gamepad(), nullptr);
+  EXPECT_EQ(adapter->gamepad()->profile().gamepad_kind, test_case.expected);
+  platf::virtualhid::free_gamepad(*context(), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  AppGamepad,
+  VirtualHidAppGamepadTest,
+  ::testing::Values(
+    // A PS4 pad with motion (the Nebula TV case) gets an Xbox pad in a game, a DualSense elsewhere.
+    app_gamepad_case_t {"GamePs4PadWithMotion", "game", "auto", LI_CTYPE_PS, LI_CCAP_GYRO | LI_CCAP_ACCEL, lvh::GamepadProfileKind::xbox_360},
+    app_gamepad_case_t {"GameNintendoPad", "game", "auto", LI_CTYPE_NINTENDO, 0, lvh::GamepadProfileKind::xbox_360},
+    app_gamepad_case_t {"DesktopPs4PadWithMotion", "", "auto", LI_CTYPE_PS, LI_CCAP_GYRO | LI_CCAP_ACCEL, lvh::GamepadProfileKind::dualsense},
+    app_gamepad_case_t {"GameKeepsManualSetting", "game", "ds4", LI_CTYPE_XBOX, 0, lvh::GamepadProfileKind::dualshock4},
+    app_gamepad_case_t {"AppPlayStation", "ds5", "auto", LI_CTYPE_XBOX, 0, lvh::GamepadProfileKind::dualsense},
+    app_gamepad_case_t {"AppPs4BeatsManualSetting", "ds4", "x360", LI_CTYPE_XBOX, 0, lvh::GamepadProfileKind::dualshock4},
+    app_gamepad_case_t {"AppSwitch", "switch", "auto", LI_CTYPE_PS, LI_CCAP_GYRO, lvh::GamepadProfileKind::switch_pro},
+    app_gamepad_case_t {"AppXbox", "xbox", "auto", LI_CTYPE_PS, LI_CCAP_GYRO, lvh::GamepadProfileKind::xbox_360}
+  ),
+  [](const ::testing::TestParamInfo<app_gamepad_case_t> &info) {
     return info.param.name;
   }
 );

@@ -326,6 +326,7 @@ namespace display_follow {
     virtual_hooks_t hooks_;
     mutable std::mutex mutex_;
     bool active_ = false;
+    std::string active_cmd_;  ///< The script that made the current switch (restored with it when the caller has none).
     std::optional<virtual_display::target_t> virtual_;
     bool lingering_ = false;
     bool held_ = false;  ///< The virtual display is kept for its app after the last disconnect (no timer).

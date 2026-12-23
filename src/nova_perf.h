@@ -5,7 +5,7 @@
  * A profile holds host-side tuning for one game: a frame rate cap, Proton's fullscreen FSR,
  * vkBasalt contrast-adaptive sharpening and the MangoHud overlay (environment variables on the
  * game process, no gamescope involved), plus two stream settings that apply to any launcher: a
- * stream bitrate cap and a power-mode override. Paired devices read and change it through
+ * stream bitrate cap, a power-mode override and the virtual controller type. Paired devices read and change it through
  * `/nova/v1/apps/<id>/profile`; the web UI edits it in the app editor.
  */
 #pragma once
@@ -48,6 +48,7 @@ namespace nova_perf {
     bool mangohud = false;  ///< Show the MangoHud overlay.
     int bitrate_kbps = 0;  ///< Stream bitrate cap in kbps while this game runs; 0 = the client's choice.
     power_e power = power_e::follow;  ///< Streaming power mode override.
+    std::string gamepad;  ///< Virtual controller for this game: "" (auto), "xbox", "ds5", "ds4" or "switch".
 
     bool operator==(const profile_t &) const = default;
   };
@@ -67,6 +68,14 @@ namespace nova_perf {
    * @return The mode, or nullopt for anything else.
    */
   std::optional<power_e> parse_power(std::string_view name);
+
+  /**
+   * @brief Whether @p name is a per-game controller type ("auto", "xbox", "ds5", "ds4" or "switch").
+   *
+   * @param name Wire name.
+   * @return True for a known type.
+   */
+  bool is_gamepad_choice(std::string_view name);
 
   /**
    * @brief The power-mode override a profile asks for.

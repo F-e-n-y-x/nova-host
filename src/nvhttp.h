@@ -304,6 +304,14 @@ namespace nvhttp {
   void expire_pair_sessions(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
   /**
+   * @brief Drop the other pairing requests of a device that has just paired (session mutex held).
+   *
+   * @param cert The device's certificate; empty matches nothing.
+   * @param except_id Approval identifier of the request to keep.
+   */
+  void drop_pair_sessions_for_cert_unlocked(const std::string &cert, const std::string &except_id);
+
+  /**
    * @brief List pairing requests that are waiting for operator PIN approval.
    *
    * @return Pending requests ordered from oldest to newest.

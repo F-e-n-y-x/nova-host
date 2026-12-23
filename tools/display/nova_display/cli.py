@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from typing import Optional
 
@@ -677,6 +678,12 @@ def main(argv=None) -> int:
         "doctor": cmd_doctor,
         "fix": cmd_fix,
     }
+    on_virtual_display = os.environ.get("NOVA_VIRTUAL_DISPLAY")
+    if on_virtual_display and args.command in ("headless", "dual", "restore"):
+        # Nova's virtual display is a private X server already at the client's mode. It has no
+        # monitors to switch off or bring back, so waiting for one only delays the game.
+        log.info("%s: nothing to do on Nova's virtual display %s", args.command, on_virtual_display)
+        return EXIT_OK
     return dispatch[args.command](args)
 
 

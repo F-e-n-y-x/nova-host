@@ -46,11 +46,8 @@
 #include "src/text_context.h"
 #include "src/vd_app_launch.h"
 #include "src/virtual_display.h"
-
-// Last: Xlib defines macros (None, Status, ...) that must not reach the headers above.
 #ifdef SUNSHINE_BUILD_X11
-  #include <X11/Xatom.h>
-  #include <X11/Xlib.h>
+  #include "xcb_display.h"
 #endif
 
 using namespace std::literals;
@@ -90,6 +87,21 @@ namespace text_context {
       return result;
     }
 
+#ifdef SUNSHINE_BUILD_X11
+    /**
+     * @brief Connect to the target's X display.
+     * @param target Display to connect to.
+     * @return The connection, or null when there is none.
+     */
+    std::unique_ptr<platf::x_display::display_t> open_display(const target_t &target) {
+      std::optional<virtual_display::target_t> vd;
+      if (!target.display.empty()) {
+        vd = virtual_display::target_t {target.display, target.xauthority};
+      }
+      return platf::x_display::display_t::open(vd);
+    }
+#endif
+
     /**
      * @brief Read the AT_SPI_BUS property of a display's root window (read only).
      * @param target Display to read.
@@ -97,38 +109,8 @@ namespace text_context {
      */
     std::string a11y_address_from_root(const target_t &target) {
 #ifdef SUNSHINE_BUILD_X11
-      Display *display = nullptr;
-      {
-        std::optional<virtual_display::target_t> vd;
-        if (!target.display.empty()) {
-          vd = virtual_display::target_t {target.display, target.xauthority};
-        }
-        virtual_display::scoped_x_env_t scope {vd};
-        if (target.display.empty() && !std::getenv("DISPLAY")) {
-          return {};
-        }
-        display = XOpenDisplay(target.display.empty() ? nullptr : target.display.c_str());
-      }
-      if (!display) {
-        return {};
-      }
-      std::string result;
-      const Atom atom = XInternAtom(display, "AT_SPI_BUS", True);
-      if (atom != 0) {
-        Atom type = 0;
-        int format = 0;
-        unsigned long items = 0;
-        unsigned long left = 0;
-        unsigned char *data = nullptr;
-        if (XGetWindowProperty(display, DefaultRootWindow(display), atom, 0, 1024, False, XA_STRING, &type, &format, &items, &left, &data) == 0 && data) {
-          if (type == XA_STRING && format == 8 && items > 0) {
-            result.assign(reinterpret_cast<const char *>(data), items);
-          }
-          XFree(data);
-        }
-      }
-      XCloseDisplay(display);
-      return result;
+      const auto display = open_display(target);
+      return display ? display->root_string("AT_SPI_BUS") : std::string {};
 #else
       static_cast<void>(target);
       return {};
@@ -249,18 +231,8 @@ namespace text_context {
       std::optional<point_t> pointer() override {
 #ifdef SUNSHINE_BUILD_X11
         std::lock_guard lock {_display_mutex};
-        if (!_display) {
-          return std::nullopt;
-        }
-        Window root_return;
-        Window child_return;
-        int root_x;
-        int root_y;
-        int win_x;
-        int win_y;
-        unsigned int mask;
-        if (XQueryPointer(_display, DefaultRootWindow(_display), &root_return, &child_return, &root_x, &root_y, &win_x, &win_y, &mask)) {
-          return point_t {root_x, root_y};
+        if (const auto at = _display ? _display->pointer() : std::nullopt) {
+          return point_t {at->x, at->y};
         }
 #endif
         return std::nullopt;
@@ -270,27 +242,16 @@ namespace text_context {
       void open_pointer_display() {
 #ifdef SUNSHINE_BUILD_X11
         std::lock_guard lock {_display_mutex};
-        if (_display) {
-          return;
+        if (!_display) {
+          _display = open_display(_target);
         }
-        std::optional<virtual_display::target_t> vd;
-        if (!_target.display.empty()) {
-          vd = virtual_display::target_t {_target.display, _target.xauthority};
-        } else if (!std::getenv("DISPLAY")) {
-          return;
-        }
-        virtual_display::scoped_x_env_t scope {vd};
-        _display = XOpenDisplay(_target.display.empty() ? nullptr : _target.display.c_str());
 #endif
       }
 
       void close_pointer_display() {
 #ifdef SUNSHINE_BUILD_X11
         std::lock_guard lock {_display_mutex};
-        if (_display) {
-          XCloseDisplay(_display);
-          _display = nullptr;
-        }
+        _display.reset();
 #endif
       }
 
@@ -544,7 +505,7 @@ namespace text_context {
 
       std::mutex _display_mutex;
 #ifdef SUNSHINE_BUILD_X11
-      Display *_display {nullptr};
+      std::unique_ptr<platf::x_display::display_t> _display;
 #endif
     };
   }  // namespace

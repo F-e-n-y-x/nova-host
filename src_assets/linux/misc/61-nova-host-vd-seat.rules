@@ -4,3 +4,7 @@
 # takes them. Devices with the normal names, and gamepads (games read them directly), stay on
 # the desktop.
 SUBSYSTEM=="input", ATTRS{name}=="libvirtualhid*(Nova VD)*", ENV{ID_SEAT}="seat-nova", TAG+="seat-nova"
+# Nobody logs in on seat-nova, so uaccess never grants these nodes to anyone and the headless
+# X server (run as the desktop user) gets "Permission denied": no mouse or keyboard on the
+# stream. Grant them to whoever uaccess would: the user of the active session on seat0.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="libvirtualhid*(Nova VD)*", RUN+="/bin/sh -c 's=$$(/usr/bin/loginctl show-seat seat0 -p ActiveSession --value) && u=$$(/usr/bin/loginctl show-session $$s -p User --value) && /usr/bin/setfacl -m u:$$u:rw $devnode'"

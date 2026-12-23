@@ -11,6 +11,7 @@
 #include "mic_write.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <vector>
@@ -92,6 +93,7 @@ namespace platf::pw_mic {
         pw_stream_events ev = {};
         ev.version = PW_VERSION_STREAM_EVENTS;
         ev.process = &pipewire_mic_t::on_process;
+        ev.state_changed = &pipewire_mic_t::on_state_changed;
         return ev;
       }();
 
@@ -170,7 +172,20 @@ namespace platf::pw_mic {
       return static_cast<int>(size);
     }
 
+    bool lost() const override {
+      return lost_.load();
+    }
+
   private:
+    static void on_state_changed(void *userdata, pw_stream_state old, pw_stream_state state, const char *error) {
+      auto self = static_cast<pipewire_mic_t *>(userdata);
+      // A daemon restart drops the stream back to UNCONNECTED (or ERROR) with no way back.
+      const bool gone = state == PW_STREAM_STATE_ERROR || (state == PW_STREAM_STATE_UNCONNECTED && old != PW_STREAM_STATE_UNCONNECTED);
+      if (gone && !self->lost_.exchange(true)) {
+        BOOST_LOG(warning) << "nova-mic: lost the PipeWire connection ("sv << (error ? error : "disconnected") << "); recreating the source"sv;
+      }
+    }
+
     static void on_process(void *userdata) {
       auto self = static_cast<pipewire_mic_t *>(userdata);
 
@@ -210,6 +225,7 @@ namespace platf::pw_mic {
       pw_stream_queue_buffer(self->stream, b);
     }
 
+    std::atomic_bool lost_ {false};
     pw_thread_loop *loop = nullptr;
     pw_stream *stream = nullptr;
     OpusDecoder *decoder = nullptr;

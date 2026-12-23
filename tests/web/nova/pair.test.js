@@ -178,6 +178,36 @@ describe('PairForm', () => {
   })
 })
 
+describe('PairForm after a wrong PIN', () => {
+  it('clears the digits, says to start again and takes the next request', async () => {
+    stubPin({ status: 200, body: { status: false } })
+    const wrapper = mountNova(PairForm, { props: { requests: [REQUEST], loaded: true } })
+    await flushPromises()
+    await wrapper.find('input[inputmode="numeric"]').setValue('9999')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Start pairing again on the device')
+    expect(wrapper.find('input[inputmode="numeric"]').element.value).toBe('')
+    await wrapper.setProps({ requests: [] })
+    await wrapper.setProps({ requests: [{ ...REQUEST, id: 'd'.repeat(32) }] })
+    await flushPromises()
+    expect(wrapper.find('button[type="submit"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('keeps the request whose PIN is being typed when another arrives', async () => {
+    const other = { id: 'e'.repeat(32), name: 'TV', address: '192.168.1.30' }
+    const wrapper = mountNova(PairForm, { props: { requests: [REQUEST], loaded: true } })
+    await flushPromises()
+    await wrapper.find('input[inputmode="numeric"]').setValue('12')
+    await wrapper.setProps({ requests: [REQUEST, other] })
+    await flushPromises()
+    expect(wrapper.find('select').element.value).toBe(REQUEST.id)
+    expect(wrapper.find('input[inputmode="numeric"]').element.value).toBe('12')
+    wrapper.unmount()
+  })
+})
+
 describe('PairSteps', () => {
   it('offers the PC\'s LAN and Tailscale addresses, not the browser\'s address', () => {
     const addresses = [{ address: '192.168.10.10', kind: 'lan' }, { address: '100.101.102.103', kind: 'tailscale' }]

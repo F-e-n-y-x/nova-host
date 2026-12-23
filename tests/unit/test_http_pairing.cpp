@@ -581,7 +581,7 @@ TEST_F(PairingHttpHandlerTest, DuplicateAndCapacityErrorsReturnImmediately) {
   expire_pair_sessions(std::chrono::steady_clock::time_point::max());
   for (std::size_t index = 0; index < MAX_PENDING_PAIRING_SESSIONS; ++index) {
     ASSERT_EQ(
-      insert_pair_session(pending_session(std::format("full-{}", index), "Client", "192.0.2.10"), pairing_id),
+      insert_pair_session(pending_session(std::format("full-{}", index), std::format("Client {}", index), "192.0.2.10"), pairing_id),
       pair_session_insert_e::ADDED
     );
   }
@@ -691,6 +691,29 @@ TEST_F(PairingSessionRegistryTest, DuplicateUniqueIdIsRejectedWithoutReplacingOr
   ASSERT_EQ(pending.size(), 1);
   EXPECT_EQ(pending.front().id, original_pairing_id);
   EXPECT_EQ(pending.front().name, "Original");
+}
+
+TEST_F(PairingSessionRegistryTest, PairingDropsTheDevicesOtherRequests) {
+  const auto add = [](const std::string &unique_id, const std::string &address, const std::string &cert) {
+    auto session = pending_session(unique_id, "Pixel 8", address);
+    session.client.cert = cert;
+    std::string id;
+    EXPECT_EQ(insert_pair_session(std::move(session), id), pair_session_insert_e::ADDED);
+    return id;
+  };
+  const auto lan = add("lan", "192.0.2.10", "phone-cert");
+  const auto tailscale = add("tailscale", "100.64.0.10", "phone-cert");
+  const auto other = add("other", "192.0.2.20", "other-cert");
+  const auto no_cert = add("no-cert", "192.0.2.30", "");
+
+  drop_pair_sessions_for_cert_unlocked("", "");
+  EXPECT_EQ(get_pending_pairings().size(), 4u) << "an empty certificate matches nothing";
+  drop_pair_sessions_for_cert_unlocked("phone-cert", tailscale);
+  std::vector<std::string> left;
+  for (const auto &pairing : get_pending_pairings()) {
+    left.push_back(pairing.id);
+  }
+  EXPECT_EQ(left, (std::vector {tailscale, other, no_cert}));
 }
 
 TEST_F(PairingSessionRegistryTest, RetryFromTheSameDeviceReplacesItsOldRequest) {

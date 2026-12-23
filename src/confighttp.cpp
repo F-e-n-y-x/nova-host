@@ -45,6 +45,7 @@
 #include "clipboard.h"
 #include "config.h"
 #include "confighttp.h"
+#include "crash_reports.h"
 #include "crypto.h"
 #include "display_device.h"
 #include "display_follow.h"
@@ -918,6 +919,10 @@ namespace confighttp {
    * @param request The HTTP request object.
    * @return True when the source may use the web UI.
    */
+  bool may_set_first_password(const std::string &address) {
+    return net::from_address(address) == net::PC;
+  }
+
   bool origin_allowed(const resp_https_t &response, const req_https_t &request) {
     const auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
     if (const auto ip_type = net::from_address(address); ip_type > http::origin_web_ui_allowed) {
@@ -1301,6 +1306,22 @@ namespace confighttp {
     headers.emplace("Content-Type", "image/x-icon");
     headers.emplace("X-Frame-Options", "DENY");
     headers.emplace("Content-Security-Policy", "frame-ancestors 'none';");
+    response->write(SimpleWeb::StatusCode::success_ok, in, headers);
+  }
+
+  /**
+   * @brief Get the Nova icon every page links to.
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   */
+  void getNovaIcon(const resp_https_t &response, const req_https_t &request) {
+    print_req(request);
+
+    std::ifstream in(WEB_DIR "images/nova.svg", std::ios::binary);
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "image/svg+xml");
+    headers.emplace("X-Frame-Options", "DENY");
+    headers.emplace("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none';");
     response->write(SimpleWeb::StatusCode::success_ok, in, headers);
   }
 
@@ -2371,7 +2392,7 @@ namespace confighttp {
     ss << request->content.rdbuf();
     try {
       // TODO: Input Validation
-      std::stringstream config_stream;
+      std::vector<std::pair<std::string, std::string>> settings;
       nlohmann::json output_tree;
       nlohmann::json input_tree = nlohmann::json::parse(ss);
       // The Web UI sends the placeholder back unchanged when the user didn't edit a secret.
@@ -2387,7 +2408,7 @@ namespace confighttp {
         *it = normalized.empty() ? nlohmann::json(nullptr) : nlohmann::json(normalized.dump());
       }
       for (const auto &[k, v] : input_tree.items()) {
-        if (v.is_null() || (v.is_string() && v.get<std::string>().empty())) {
+        if (v.is_null() || (v.is_string() && v.get<std::string>().empty()) || config::is_response_only_key(k)) {
           continue;
         }
 
@@ -2399,9 +2420,10 @@ namespace confighttp {
           bad_request(response, request, "Invalid setting: " + k);
           return;
         }
-        config_stream << k << " = " << value << std::endl;
+        settings.emplace_back(k, value);
       }
-      file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str());
+      // Keeps the owner's comments in the file.
+      file_handler::write_file(config::sunshine.config_file.c_str(), config::merge_config(file_handler::read_file(config::sunshine.config_file.c_str()), settings));
       // Nova: the browser client follows its setting at once (a missing key means the default, off).
       {
         bool web_client_on = false;
@@ -2599,6 +2621,12 @@ namespace confighttp {
     // Before the first account exists there is nothing to authenticate against, but the
     // origin policy still applies: otherwise anyone who can reach the port claims the host.
     if (config::sunshine.username.empty() ? !origin_allowed(response, request) : !authenticate(response, request)) {
+      return;
+    }
+
+    // Whoever sets the first password owns the host, so that takes someone at this PC.
+    if (config::sunshine.username.empty() && !may_set_first_password(net::addr_to_normalized_string(request->remote_endpoint().address()))) {
+      bad_request(response, request, std::format("Set the first password on the PC that runs Nova: open https://localhost:{} there, or run nova-host --creds <username> <password>", net::map_port(PORT_HTTPS)));
       return;
     }
 
@@ -3422,6 +3450,36 @@ namespace confighttp {
     send_response(response, output_tree);
   }
 
+
+  /**
+   * @brief GET /api/crash-reports: summaries of the reports paired clients sent, newest first.
+   */
+  void getCrashReports(const resp_https_t &response, const req_https_t &request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+    print_req(request);
+    send_response(response, {{"status", true}, {"dir", crash_reports::dir().string()}, {"reports", crash_reports::list(crash_reports::dir())}});
+  }
+
+  /**
+   * @brief GET /api/crash-reports/<file>: one full report.
+   */
+  void getCrashReport(const resp_https_t &response, const req_https_t &request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+    print_req(request);
+    const auto report = crash_reports::read(crash_reports::dir(), request->path_match[1].str());
+    if (!report) {
+      not_found(response, request, "no such report");
+      return;
+    }
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "application/json");
+    headers.emplace("X-Frame-Options", "DENY");
+    response->write(SimpleWeb::StatusCode::success_ok, *report, headers);
+  }
 
   /**
    * @brief The browser client sidecar's status, as JSON.
@@ -4343,6 +4401,8 @@ namespace confighttp {
     server.resource["^/api/audio/sinks$"]["GET"] = getAudioSinks;
     server.resource["^/api/preview$"]["GET"] = getPreview;
     server.resource["^/api/health$"]["GET"] = getHealth;
+    server.resource["^/api/crash-reports$"]["GET"] = getCrashReports;
+    server.resource["^/api/crash-reports/([0-9a-f.-]+)$"]["GET"] = getCrashReport;
     server.resource["^/api/web-client$"]["GET"] = getWebClient;
     server.resource["^/api/web-client$"]["POST"] = postWebClient;
     server.resource["^/api/host-commands$"]["GET"] = getHostCommands;
@@ -4352,9 +4412,12 @@ namespace confighttp {
 
     // static/dynamic resources
     server.resource["^/images/sunshine.ico$"]["GET"] = getFaviconImage;
+    server.resource["^/images/nova.svg$"]["GET"] = getNovaIcon;
     server.resource["^/images/logo-sunshine-45.png$"]["GET"] = getSunshineLogoImage;
     server.resource["^/assets\\/.+$"]["GET"] = getAsset;
 
+    // The web server calls on_error without checking it on a cut-off chunked request; an unset one ends the process.
+    server.on_error = [](const auto &, const auto &) {};
     server.config.reuse_address = true;
     server.config.address = net::get_bind_address(address_family);
     server.config.port = port_https;

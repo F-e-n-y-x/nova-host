@@ -65,6 +65,13 @@ namespace confighttp {
   void send_redirect(const resp_https_t &response, const req_https_t &request, const char *path);
   bool authenticate(const resp_https_t &response, const req_https_t &request);
   /**
+   * @brief Whether a device may set the very first Web UI password, which makes it the owner of the host.
+   * @param address Normalized address of the device.
+   * @return True only for this PC itself.
+   */
+  bool may_set_first_password(const std::string &address);
+
+  /**
    * @brief Refuse (403) a request whose source address is outside origin_web_ui_allowed.
    * @param response The HTTP response object.
    * @param request The HTTP request object.

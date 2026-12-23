@@ -273,6 +273,10 @@ class HttpError(Exception):
     pass
 
 
+class NovaUnavailable(Exception):
+    """Nova didn't answer a session check (starting, restarting, TLS trouble)."""
+
+
 @dataclass
 class Request:
     method: str
@@ -378,6 +382,7 @@ ICONS = {
     "lock": '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     "alert": '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    "refresh": '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
     "unplug": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M3 3l18 18"/>',
 }
 
@@ -387,11 +392,13 @@ def icon(name: str) -> str:
             f'stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{ICONS[name]}</svg>')
 
 
-def html_page(title: str, body: str, tone: str = "accent") -> bytes:
+def html_page(title: str, body: str, tone: str = "accent", refresh: int = 0) -> bytes:
     """A page in the browser client's Nova look (dark, like Nebula): logo, one card, credit line.
-    ``body`` is trusted markup; callers escape anything that came from a request."""
+    ``body`` is trusted markup; callers escape anything that came from a request. ``refresh``
+    reloads the page after that many seconds."""
+    reload = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
     return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<html lang="en"><head><meta charset="utf-8">{reload}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#0A0A0B"><title>{html.escape(title)} · Nova</title>
 <link rel="icon" href="/nova/assets/star.svg" type="image/svg+xml">
 <style>
@@ -441,7 +448,7 @@ footer{{max-width:440px;text-align:center;font-size:13px;color:var(--muted)}}
 
 
 def message_page(title: str, heading: str, text: str, *, glyph: str = "alert", tone: str = "danger",
-                 detail: str | None = None, actions: list[tuple[str, str, bool]] = ()) -> bytes:
+                 detail: str | None = None, actions: list[tuple[str, str, bool]] = (), refresh: int = 0) -> bytes:
     """An error or notice page: ``text``/``detail`` are plain text (escaped here); actions are
     (label, href, primary) with trusted hrefs."""
     parts = [f'<div class="badge">{icon(glyph)}</div>', f"<h1>{html.escape(heading)}</h1>", f"<p>{html.escape(text)}</p>"]
@@ -451,7 +458,7 @@ def message_page(title: str, heading: str, text: str, *, glyph: str = "alert", t
         parts.append('<div class="actions">' + "".join(
             f'<a class="btn{"" if primary else " secondary"}" href="{html.escape(href, quote=True)}">{html.escape(label)}</a>'
             for label, href, primary in actions) + "</div>")
-    return html_page(title, "".join(parts), tone)
+    return html_page(title, "".join(parts), tone, refresh)
 
 
 def describe_target(target: str | None) -> tuple[str | None, str | None]:
@@ -708,6 +715,8 @@ class Gateway:
         return urllib.parse.urlsplit(origin).netloc == (req.header("host") or "")
 
     async def identity(self, req: Request) -> Identity | None:
+        """Who is signed in, None when nobody is. Raises NovaUnavailable when Nova can't say
+        (starting, restarting): that is not "signed out", and is never cached."""
         token = req.cookie(NOVA_COOKIE)
         if not token or not TOKEN_RE.match(token):
             return None
@@ -718,9 +727,20 @@ class Gateway:
             who = await asyncio.to_thread(self.backends.nova_session, token)
         except Exception as e:  # Nova down, TLS error...
             log.error("could not reach Nova to check a session: %s", e)
-            return None
+            raise NovaUnavailable() from e
         self.sessions.put(token, who)
         return who
+
+    async def nova_unavailable(self, req: Request, writer) -> bool:
+        """Nova didn't answer: a page that retries by itself (pages), a 503 (everything else)."""
+        if req.header("upgrade") or req.path.startswith("/api/") or req.path.startswith("/nova/") or req.method not in ("GET", "HEAD"):
+            await self.send(writer, response_bytes(503, "Service Unavailable", [("Content-Type", "text/plain; charset=utf-8"), ("Retry-After", "3")],
+                                                   b"Nova is starting, try again in a moment"))
+            return True
+        page = message_page("Starting", "Nova is starting", "Your PC's Nova isn't answering yet, usually because it is starting or restarting. This page retries every few seconds.",
+                            glyph="refresh", tone="accent", refresh=3)
+        await self.send(writer, response_bytes(503, "Service Unavailable", PAGE_HEADERS + [("Retry-After", "3")], page))
+        return True
 
     async def dispatch(self, req: Request, reader, writer) -> bool:
         path = req.path
@@ -732,7 +752,10 @@ class Gateway:
         if path.startswith("/nova/assets/"):
             return await self.public_asset(req, writer)
 
-        who = await self.identity(req)
+        try:
+            who = await self.identity(req)
+        except NovaUnavailable:
+            return await self.nova_unavailable(req, writer)
         if who is None:
             return await self.signed_out(req, writer)
 
@@ -1163,7 +1186,12 @@ def read_version(lib_dir: str) -> str:
 
 def run(args) -> int:
     set_parent_death_signal()
-    parent = os.getppid()
+    # Nova passes its pid: a gateway orphaned before prctl() took effect would otherwise take
+    # init as its "parent" and keep the port forever.
+    parent = args.parent_pid or os.getppid()
+    if os.getppid() != parent:
+        log.error("Nova (pid %s) went away before the browser client started", parent)
+        return 1
     lib_dir = os.path.abspath(args.lib_dir)
     state_dir = os.path.abspath(args.state_dir)
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
@@ -1242,6 +1270,7 @@ def main(argv=None):
     r.add_argument("--tls-cert", required=True)
     r.add_argument("--tls-key", required=True)
     r.add_argument("--allow", choices=("pc", "lan", "wan"), default="lan")
+    r.add_argument("--parent-pid", type=int, default=0, help="Nova's pid; exit when it is not the parent")
 
     s = sub.add_parser("serve", help="serve with a JSON config (tests)")
     s.add_argument("-c", "--config")

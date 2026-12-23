@@ -11,11 +11,16 @@
   #include <optional>
   #include <string>
 
+  // platform includes
+  #include <unistd.h>
+
   // lib includes
   #include <gtest/gtest.h>
 
   // local includes
+  #include "../../../tests_child_process.h"
   #include "src/logging.h"
+  #include "src/platform/common.h"
   #include "src/platform/linux/misc.h"
 
 namespace {
@@ -107,6 +112,65 @@ TEST_F(ProcessEnvironmentSecurity, PreservesTraySessionVariables) {
   ASSERT_TRUE(platf::sanitize_process_environment());
   EXPECT_STREQ(std::getenv("QT_QPA_PLATFORMTHEME"), "gtk3");
   EXPECT_STREQ(std::getenv("WAYLAND_DISPLAY"), "wayland-test");
+}
+
+TEST(EncoderReenumeration, AnUnchangedGpuNeverAsksForAReprobe) {
+  // The startup probe already ran on this GPU; the first stream must not probe again.
+  EXPECT_FALSE(platf::needs_encoder_reenumeration());
+  EXPECT_FALSE(platf::needs_encoder_reenumeration());
+}
+
+namespace {
+  /**
+   * @brief Install the logout hook for @p display, then exit(1) the way Qt's xcb does when its X
+   *        connection breaks.
+   */
+  [[noreturn]] void toolkit_exit(const std::string &display) {
+    platf::exit_cleanly_when_display_lost(display, []() {
+      return false;
+    });
+    std::exit(1);
+  }
+
+  /// Runs in a fresh process: a forked copy has no log thread, so flushing the log never returns.
+  struct DesktopLogout: testing::Test {
+    void SetUp() override {
+      GTEST_FLAG_SET(death_test_style, "threadsafe");
+    }
+  };
+}  // namespace
+
+TEST_F(DesktopLogout, ToolkitExitAfterTheDisplayIsGoneIsClean) {
+  // No X server listens on this number: the desktop session ended.
+  EXPECT_EXIT(toolkit_exit(":4093"), testing::ExitedWithCode(0), "");
+}
+
+TEST_F(DesktopLogout, ToolkitExitWithTheDisplayStillUpKeepsItsFailure) {
+  if (std::system("command -v Xvfb >/dev/null") != 0) {
+    GTEST_SKIP() << "Xvfb not installed";
+  }
+  const auto start_x = []() {
+    return child_process::start({"Xvfb", "-displayfd", "@FD@", "-nolisten", "tcp", "-screen", "0", "64x64x24"});
+  };
+
+  // A real failure still lets systemd restart Nova.
+  EXPECT_EXIT(
+    {
+      const auto x = start_x();
+      if (x.line.empty()) {
+        _exit(77);
+      }
+      toolkit_exit(":" + x.line);
+    },
+    testing::ExitedWithCode(1),
+    ""
+  );
+
+  const auto x = start_x();
+  ASSERT_FALSE(x.line.empty()) << "Xvfb didn't start";
+  EXPECT_TRUE(platf::x_display_reachable(":" + x.line));
+  child_process::stop(x);
+  EXPECT_FALSE(platf::x_display_reachable(":" + x.line));
 }
 
 #endif  // __linux__

@@ -14,6 +14,7 @@ import NvIconButton from '../../components/NvIconButton.vue'
 import NvSkeleton from '../../components/NvSkeleton.vue'
 import { toast } from '../../toast'
 import { apiFetch } from '../../../fetch_utils'
+import { attentionFromHealth } from '../overview/format'
 
 const props = defineProps({
   load: { type: Function, default: undefined },
@@ -54,7 +55,7 @@ const rows = computed(() => (checks.value || []).slice()
     setting: c.fix?.kind === 'setting' ? c.fix.value : '',
     doc: c.fix?.kind === 'doc' ? c.fix.value : '',
   })))
-const problems = computed(() => rows.value.filter((r) => r.status !== 'ok').length)
+const problems = computed(() => attentionFromHealth(rows.value, t).length) // the same count as the Overview
 
 async function copy(command) {
   try {

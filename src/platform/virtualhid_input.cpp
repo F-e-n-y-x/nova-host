@@ -6,6 +6,7 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -117,6 +118,16 @@ namespace platf::virtualhid {
     }
 
     /**
+     * @brief Nova: the Xbox profile games get. Every Windows game reads it through XInput, also
+     * when a game's protonfix turns off Wine's hidraw path (GTA V), where a virtual DualSense
+     * reaches no XInput slot at all.
+     */
+    constexpr std::string_view XBOX_PROFILE = "x360"sv;
+
+    std::atomic<const gamepad_profile_t *> app_profile {nullptr};  ///< The running app's own controller type.
+    std::atomic_bool app_is_game {false};  ///< A game (not the desktop) is running.
+
+    /**
      * @brief Nova: the motion-capable profile for a client gamepad that reports gyro or accelerometer.
      *
      * Checked before the client-reported type, so an Xbox-type pad whose gyro comes from the phone
@@ -143,8 +154,16 @@ namespace platf::virtualhid {
     }
 
     const gamepad_profile_t &profile_for_metadata(const gamepad_arrival_t &metadata) {
+      if (const auto *app = app_profile.load()) {
+        BOOST_LOG(info) << "Gamepad will be "sv << app->name << " (this game's controller type)"sv;
+        return *app;
+      }
       if (config::input.gamepad != "auto"sv) {
         return profile_for_name(config::input.gamepad);
+      }
+      if (app_is_game.load()) {
+        BOOST_LOG(info) << "Gamepad will be Xbox controller (a game is running; set the game's controller type for another)"sv;
+        return profile_for_name(XBOX_PROFILE);
       }
 
       if (const auto *motion = motion_profile_for_metadata(metadata)) {
@@ -174,6 +193,18 @@ namespace platf::virtualhid {
 
       BOOST_LOG(info) << "Gamepad will be Xbox Series controller (default)"sv;
       return profile_for_name("xseries"sv);
+    }
+
+    /**
+     * @brief Nova: "(libvirtualhid) PS5 Controller" -> "Nova PS5 Controller". VID/PID stay the
+     * real controller's, so drivers, SDL and games still recognize it.
+     */
+    std::string nova_device_name(std::string_view name) {
+      constexpr auto lib = "(libvirtualhid) "sv;
+      if (name.starts_with(lib)) {
+        name.remove_prefix(lib.size());
+      }
+      return std::format("Nova {}", name);
     }
 
     std::string random_private_mac() {
@@ -691,8 +722,8 @@ namespace platf::virtualhid {
 
     const auto &selection = profile_for_metadata(metadata);
     auto profile = selection.profile();
-    profile.name = std::format("Sunshine {}", profile.name);
-    if (config::input.gamepad != "auto"sv) {
+    profile.name = nova_device_name(profile.name);
+    if (config::input.gamepad != "auto"sv && !app_profile.load()) {
       BOOST_LOG(info) << "Gamepad "sv << id.globalIndex << " will be "sv << profile.name << " (manual selection)"sv;
     } else {
       BOOST_LOG(info) << "Gamepad "sv << id.globalIndex << " will be "sv << profile.name;
@@ -724,6 +755,10 @@ namespace platf::virtualhid {
       BOOST_LOG(info) << "Gamepad "sv << id.globalIndex << ": asking the client for gyro and accelerometer at 100 Hz"sv;
       raise_feedback(gamepad, gamepad_feedback_msg_t::make_motion_event_state(id.clientRelativeIndex, LI_MOTION_TYPE_ACCEL, 100));
       raise_feedback(gamepad, gamepad_feedback_msg_t::make_motion_event_state(id.clientRelativeIndex, LI_MOTION_TYPE_GYRO, 100));
+    } else if (metadata.capabilities & (LI_CCAP_ACCEL | LI_CCAP_GYRO)) {
+      // Nova: input asked for motion on arrival (so aiming counts as first input); this profile can't use it.
+      raise_feedback(gamepad, gamepad_feedback_msg_t::make_motion_event_state(id.clientRelativeIndex, LI_MOTION_TYPE_ACCEL, 0));
+      raise_feedback(gamepad, gamepad_feedback_msg_t::make_motion_event_state(id.clientRelativeIndex, LI_MOTION_TYPE_GYRO, 0));
     }
 
     context.gamepads[id.globalIndex] = std::move(gamepad);
@@ -1059,8 +1094,15 @@ namespace platf::virtualhid {
     log_failure("submit libvirtualhid pen state"sv, context.pen->place_tool(state));
   }
 
+  void set_app_gamepad(std::string_view choice) {
+    app_profile = choice == "xbox"sv ? &profile_for_name(XBOX_PROFILE) :
+                  choice == "ds5"sv || choice == "ds4"sv || choice == "switch"sv ? &profile_for_name(choice) :
+                                                                                   nullptr;
+    app_is_game = choice == "game"sv;
+  }
+
   bool configured_gamepad_supports_touchpad() {
-    if (config::input.gamepad == "auto"sv) {
+    if (config::input.gamepad == "auto"sv || app_profile.load()) {
       return true;
     }
 
@@ -1069,7 +1111,7 @@ namespace platf::virtualhid {
   }
 
   bool configured_gamepad_supports_controller_extensions() {
-    if (config::input.gamepad == "auto"sv) {
+    if (config::input.gamepad == "auto"sv || app_profile.load()) {
       return true;
     }
 

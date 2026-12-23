@@ -427,6 +427,13 @@ namespace {
       return *context_->keyboard;
     }
 
+    /**
+     * @brief Drop the client the way a disconnect does; the stream state is kept for a reconnect.
+     */
+    void disconnect() {
+      input::testing::disconnect(stream_);
+    }
+
   private:
     std::shared_ptr<input::input_t> stream_;  ///< Stream input state under test.
     std::vector<input::testing::keyboard_event_t> events_;  ///< Keyboard output recorded for the current test.
@@ -831,6 +838,18 @@ TEST_F(KeyboardPassthroughTest, SwallowsDisplaySwitchShortcutWhileAllModifiersAr
   press(VKEY_A, all);
   release(VKEY_A, all);
   EXPECT_EQ(taken(), (std::vector<std::string> {pressed(VKEY_A), released(VKEY_A)}));
+}
+
+TEST_F(KeyboardPassthroughTest, ModifiersHeldAtADisconnectDoNotSurviveTheReconnect) {
+  press(VKEY_LCONTROL, MODIFIER_CTRL);
+  press(VKEY_LMENU, MODIFIER_CTRL | MODIFIER_ALT);
+  press(VKEY_LSHIFT, MODIFIER_CTRL | MODIFIER_ALT | MODIFIER_SHIFT);
+  disconnect();  // the client drops with all three held
+  taken();
+
+  // After the reconnect a plain F1 is a key, not the display-switch shortcut.
+  press(VKEY_F1);
+  EXPECT_EQ(taken(), (std::vector<std::string> {pressed(VKEY_F1)}));
 }
 
 TEST_F(KeyboardPassthroughTest, DeliversKeysThroughTheVirtualKeyboard) {
