@@ -23,7 +23,7 @@ const viewer = shallowRef(null)
 </script>
 
 <template>
-  <NvPage :title="t('nova.logs.title')" wide>
+  <NvPage :title="t('nova.logs.title')" wide hide-search>
     <template #actions>
       <NvButton variant="primary" :disabled="!viewer?.canDownload" @click="viewer?.download()">
         <Download :size="16" aria-hidden="true" />{{ t('nova.logs.download') }}

@@ -255,7 +255,7 @@ function openAdd() {
 </script>
 
 <template>
-  <NvPage :title="t('nova.library.title')">
+  <NvPage :title="t('nova.library.title')" hide-search>
     <template #actions>
       <NvActionMenu :label="t('nova.apps.more')" :items="pageMenu" />
       <NvButton variant="primary" class="nv-lib-add" @click="openAdd">

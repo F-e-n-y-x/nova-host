@@ -180,7 +180,7 @@ async function copyId(uuid) {
 </script>
 
 <template>
-  <NvPage :title="t('nova.devices.title')">
+  <NvPage :title="t('nova.devices.title')" hide-search>
     <template #actions>
       <NvButton variant="primary" to="/pair" :icon="Plus">{{ t('nova.devices.pair_device') }}</NvButton>
     </template>

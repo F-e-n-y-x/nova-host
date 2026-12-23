@@ -87,9 +87,15 @@ const runningIcon = computed(() => {
   return app['image-path'] ? `./api/covers/${index}` : ''
 })
 let runningPoll = null
-onMounted(() => { runningPoll = setInterval(() => o.running.reload(), 15000) })
+onMounted(() => {
+  runningPoll = setInterval(() => {
+    if (document.hidden) return
+    o.running.reload()
+    o.displays.reload() // Virtual displays and other desktops come and go.
+  }, 15000)
+})
 onBeforeUnmount(() => clearInterval(runningPoll))
-watch(streaming, () => o.running.reload())
+watch(streaming, () => { o.running.reload(); o.displays.reload() })
 
 const cells = computed(() => {
   const devices = o.clients.data.value || []

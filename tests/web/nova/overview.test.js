@@ -4,7 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mountNova } from './helpers'
 import {
   appKind, attentionFromHealth, captureLabel, displayLabel, encoderLabel, formatClock, formatDuration,
-  formatMbps, formatMs, formatRunningFor, latencySplit, pickDisplay, shortVersion,
+  formatMbps, formatMs, formatRunningFor, latencySplit, pickDisplay, shortVersion, visibleDisplays,
 } from '../../../src_assets/common/assets/web/nova/pages/overview/format.js'
 import StreamHealthCard from '../../../src_assets/common/assets/web/nova/pages/overview/StreamHealthCard.vue'
 import StreamBar from '../../../src_assets/common/assets/web/nova/pages/overview/StreamBar.vue'
@@ -64,6 +64,20 @@ describe('overview format helpers', () => {
     expect(pickDisplay(displays, 'DP-1').name).toBe('DP-1')
     expect(pickDisplay([])).toBeNull()
     expect(displayLabel(displays[1])).toBe('HDMI-0 · 1920×1080 · 60 Hz')
+  })
+
+  it('offers running desktops, not empty monitor ports', () => {
+    const list = visibleDisplays([
+      { name: 'HDMI-0', kind: 'output', connected: false },
+      { name: ':0', kind: 'screen', connected: true, primary: true, width: 2560, height: 1080 },
+      { name: ':1', kind: 'other', connected: true, width: 1280, height: 720 },
+    ])
+    expect(list.map((d) => d.name)).toEqual([':0', ':1'])
+    expect(pickDisplay(list).name).toBe(':0')
+    expect(pickDisplay([...list, { name: ':20', kind: 'virtual' }]).name).toBe(':20')
+    const t = (key, params) => `${key}(${params.name})`
+    expect(displayLabel(list[1], t)).toBe('nova.overview.display_other(:1) · 1280×720')
+    expect(visibleDisplays(null)).toEqual([])
   })
 
   it('turns health checks into attention issues', () => {

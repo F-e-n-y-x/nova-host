@@ -53,7 +53,7 @@ export function resetHostProbes() {
 export function pickerChoices(source, current, t) {
   let list = null
   if (source === 'displays' && displays.value) {
-    list = displays.value.filter((d) => d.connected !== false).map((d) => {
+    list = displays.value.filter((d) => d.connected !== false && (d.kind || 'output') === 'output').map((d) => {
       const size = d.width && d.height ? `${d.width}×${d.height}` : ''
       const hz = d.refresh_hz ? `${Math.round(d.refresh_hz)} Hz` : ''
       const extra = [size, hz, d.primary ? t('nova.settings.picker_primary') : ''].filter(Boolean).join(' · ')

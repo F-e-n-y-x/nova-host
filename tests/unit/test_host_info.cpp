@@ -273,6 +273,41 @@ TEST(HostInfoJsonTests, DisplaysShape) {
   EXPECT_TRUE(json[0].contains("configured"));
 }
 
+TEST(HostInfoJsonTests, DisplaysIncludeRunningDesktops) {
+  platf::capture_output_t port;
+  port.name = "HDMI-0";
+  const std::vector<host_info::desktop_entry_t> desktops {
+    {.name = ":0", .kind = "screen", .width = 2560, .height = 1080},
+    {.name = ":20", .kind = "virtual", .width = 1920, .height = 1080, .fps = 120},
+    {.name = ":1", .kind = "other", .width = 1280, .height = 720},
+  };
+  const auto headless = host_info::displays_json({port}, desktops);
+  ASSERT_EQ(headless.size(), 4u);
+  EXPECT_EQ(headless[0]["kind"], "output");
+  EXPECT_FALSE(headless[0]["connected"].get<bool>());
+  EXPECT_EQ(headless[1]["name"], ":0");
+  EXPECT_TRUE(headless[1]["primary"].get<bool>());
+  EXPECT_EQ(headless[2]["kind"], "virtual");
+  EXPECT_EQ(headless[2]["refresh_hz"], 120);
+  EXPECT_EQ(headless[3]["kind"], "other");
+
+  // A connected monitor already is the main desktop.
+  port.connected = true;
+  const auto with_monitor = host_info::displays_json({port}, desktops);
+  ASSERT_EQ(with_monitor.size(), 3u);
+  EXPECT_EQ(with_monitor[1]["name"], ":20");
+}
+
+TEST(HostInfoJsonTests, SleepTurnedOffBySystemIsNotAProblem) {
+  host_info::health_probes_t probes;
+  probes.pcsleep_enabled = true;
+  probes.can_suspend = "no";
+  const auto checks = host_info::evaluate_health(probes);
+  const auto sleep = std::ranges::find(checks, "sleep", &host_info::health_check_t::id);
+  ASSERT_NE(sleep, checks.end());
+  EXPECT_EQ(sleep->status, host_info::health_status_e::ok);
+}
+
 TEST(HostInfoJsonTests, AudioSinksMarkVirtualAndConfigured) {
   const std::vector<platf::sink_desc_t> sinks {
     {.name = "alsa_output.pci", .description = "Speakers", .is_virtual = false},

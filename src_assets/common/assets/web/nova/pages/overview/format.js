@@ -129,21 +129,33 @@ export function appKind(app) {
  */
 export function pickDisplay(displays, chosen) {
   if (!Array.isArray(displays) || displays.length === 0) return null
-  return displays.find((d) => d.name === chosen) || displays.find((d) => d.configured) ||
-    displays.find((d) => d.primary) || displays[0]
+  return displays.find((d) => d.name === chosen) || displays.find((d) => d.kind === 'virtual') ||
+    displays.find((d) => d.configured) || displays.find((d) => d.primary) || displays[0]
 }
 
 /**
- * "HDMI-0 · 1920×1080 · 60 Hz" for a display.
+ * The displays there is something to see on: no monitor ports with nothing plugged in.
+ *
+ * @param {object[]|null} displays From /api/displays.
+ * @returns {object[]}
+ */
+export function visibleDisplays(displays) {
+  return (displays || []).filter((d) => d.connected !== false)
+}
+
+/**
+ * "HDMI-0 · 1920×1080 · 60 Hz" for a display, "Virtual display · 1920×1080" for a whole desktop.
  *
  * @param {object|null} display From /api/displays.
+ * @param {(key: string, params?: object) => string} [t] i18n function, to name desktops.
  * @returns {string}
  */
-export function displayLabel(display) {
+export function displayLabel(display, t) {
   if (!display) return ''
   const w = display.mode_width || display.width
   const h = display.mode_height || display.height
-  const parts = [display.name]
+  const desktop = t && ['screen', 'virtual', 'other'].includes(display.kind)
+  const parts = [desktop ? t(`nova.overview.display_${display.kind}`, { name: display.name }) : display.name]
   if (w && h) parts.push(`${w}×${h}`)
   if (Number.isFinite(display.refresh_hz) && display.refresh_hz > 0) parts.push(`${Math.round(display.refresh_hz)} Hz`)
   return parts.join(' · ')

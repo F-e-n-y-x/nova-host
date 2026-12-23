@@ -221,6 +221,41 @@ namespace host_info {
   std::vector<health_check_t> cached_health();
 
   /**
+   * @brief A whole desktop the preview can show, besides the monitor outputs.
+   */
+  struct desktop_entry_t {
+    std::string name;  ///< DISPLAY value, e.g. ":20"; what `/api/preview?display=` takes.
+    std::string kind;  ///< `screen` (the main desktop without a monitor), `virtual` (Nova's Virtual display) or `other`.
+    int width = 0;  ///< Width in pixels.
+    int height = 0;  ///< Height in pixels.
+    int fps = 0;  ///< Frame rate, 0 when unknown.
+  };
+
+  /**
+   * @brief Display list of the web UI: the outputs (`kind` = `output`) followed by whole desktops.
+   *
+   * @param outputs Monitor outputs.
+   * @param desktops Other desktops; a `screen` entry is left out while a monitor is connected.
+   * @return JSON array.
+   */
+  nlohmann::json displays_json(const std::vector<platf::capture_output_t> &outputs, const std::vector<desktop_entry_t> &desktops);
+
+  /**
+   * @brief Whole desktops running now, cached for a few seconds.
+   *
+   * @return The main desktop, Nova's Virtual display and this user's other X11 desktops.
+   */
+  std::vector<desktop_entry_t> cached_desktops();
+
+  /**
+   * @brief Whether an address belongs to this PC.
+   *
+   * @param address IPv4 address.
+   * @return True when one of its network interfaces has it.
+   */
+  bool is_own_address(const std::string &address);
+
+  /**
    * @brief Display outputs, cached for about two seconds.
    *
    * @return Current outputs.

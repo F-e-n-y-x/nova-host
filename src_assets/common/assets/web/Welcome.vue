@@ -24,6 +24,10 @@ const fieldError = (field) => computed(() => (errors.value[field] ? t(errors.val
 const usernameError = fieldError('username')
 const passwordError = fieldError('password')
 const confirmError = fieldError('confirm')
+// The host adds ?elsewhere for a browser outside the PC's network, which can't create the login.
+const elsewhere = window.location.search === '?elsewhere'
+const localUrl = `https://localhost:${window.location.port || 47990}`
+
 const serverMessage = computed(() => (serverError.value === GENERIC_ERROR ? t('nova.auth.server_error') : serverError.value))
 </script>
 
@@ -31,6 +35,9 @@ const serverMessage = computed(() => (serverError.value === GENERIC_ERROR ? t('n
   <AuthLayout :title="t('nova.auth.welcome_title')" :intro="t('nova.auth.welcome_intro')">
     <NvAlert v-if="saved" variant="success" live :title="t('nova.auth.saved')">
       <template #actions><NvButton variant="primary" size="sm" href="./">{{ t('nova.auth.continue') }}</NvButton></template>
+    </NvAlert>
+    <NvAlert v-else-if="elsewhere" variant="info" :title="t('nova.auth.elsewhere_title')">
+      {{ t('nova.auth.elsewhere', { url: localUrl }) }}
     </NvAlert>
     <form v-else ref="formEl" class="nv-auth-form" novalidate @submit.prevent="form.submit()">
       <NvTextField v-model="values.username" :label="t('nova.auth.username')" :placeholder="t('nova.auth.username_placeholder')"

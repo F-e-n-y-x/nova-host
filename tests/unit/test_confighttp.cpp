@@ -2253,14 +2253,15 @@ TEST_F(ConfigHttpSessionTest, FirstPasswordCanBeSetOnThisPc) {
   config::sunshine.credentials_file = saved_credentials_file;
 }
 
-// Test: another device on the network must not be able to claim a new host
-TEST(FirstPassword, OnlyThisPcMaySetIt) {
+// Test: a PC without a screen is set up from another device on its network, never from the internet
+TEST(FirstPassword, OnlyThisNetworkMaySetIt) {
   EXPECT_TRUE(confighttp::may_set_first_password("127.0.0.1"));
   EXPECT_TRUE(confighttp::may_set_first_password("::1"));
-  EXPECT_FALSE(confighttp::may_set_first_password("192.168.1.20"));
-  EXPECT_FALSE(confighttp::may_set_first_password("fe80::1"));
-  EXPECT_FALSE(confighttp::may_set_first_password("100.64.0.5"));
+  EXPECT_TRUE(confighttp::may_set_first_password("192.168.1.20"));
+  EXPECT_TRUE(confighttp::may_set_first_password("fe80::1"));
+  EXPECT_TRUE(confighttp::may_set_first_password("100.64.0.5"));
   EXPECT_FALSE(confighttp::may_set_first_password("8.8.8.8"));
+  EXPECT_FALSE(confighttp::may_set_first_password("2606:4700::1111"));
 }
 
 // Test: a session made under other credentials (changed outside the web UI) is void

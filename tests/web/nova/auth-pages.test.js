@@ -54,6 +54,14 @@ describe('Welcome', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('says where to create the login instead of a form that fails', () => {
+    window.history.replaceState(null, '', '/welcome?elsewhere')
+    const w = track(mountNova(Welcome))
+    window.history.replaceState(null, '', '/')
+    expect(w.find('form').exists()).toBe(false)
+    expect(w.text()).toContain('https://localhost:')
+  })
+
   it('reveals passwords on request', async () => {
     const w = track(mountNova(Welcome))
     await w.get('button[aria-label="Show password"]').trigger('click')

@@ -41,8 +41,12 @@
 #include "process.h"
 #include "secure_files.h"
 #include "video.h"
+#include "virtual_display.h"
 #ifdef __linux__
   #include "platform/linux/nic.h"
+  #ifdef SUNSHINE_BUILD_X11
+    #include "platform/linux/x11_desktops.h"
+  #endif
 #endif
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -366,6 +370,24 @@ namespace host_info {
     }
 
     ttl_cache_t<std::vector<health_check_t>> health_cache {10s};  ///< Cache for `/api/health`.
+    ttl_cache_t<std::vector<desktop_entry_t>> desktops_cache {5s};  ///< Whole desktops for `/api/displays`.
+
+    /**
+     * @brief The desktop Nova itself runs on. Read once: capture points DISPLAY elsewhere for moments.
+     */
+    const std::string own_display = [] {
+      const auto *value = std::getenv("DISPLAY");
+      return std::string {value ? value : ""};
+    }();
+
+    /**
+     * @brief Nova's Virtual display, while it runs.
+     */
+    std::optional<virtual_display::target_t> running_virtual_display() {
+      auto target = virtual_display::capture_target();
+      return target && virtual_display::server_alive(*target) ? target : std::nullopt;
+    }
+
     ttl_cache_t<std::vector<platf::capture_output_t>> outputs_cache {2s};  ///< Cache for `/api/displays`.
     rate_limiter_t preview_limiter {2, 1s};  ///< At most two preview captures per second.
 
@@ -525,7 +547,7 @@ namespace host_info {
         check.status = health_status_e::warn;
         check.title = "No wired network card for Wake-on-LAN";
         check.detail = "Devices can't wake this host from sleep: Nova found no physical network interface.";
-      } else if (!probes.ethtool_found) {
+      } else if (!probes.ethtool_found && !probes.wol_enabled.has_value()) {
         check.status = health_status_e::warn;
         check.title = "Wake-on-LAN state unknown";
         check.detail = std::format("Install ethtool so Nova can check whether {} ({}) wakes on a magic packet.", probes.wol_interface, probes.wol_mac);
@@ -564,9 +586,9 @@ namespace host_info {
         check.fix_kind = fix_kind_e::command;
         check.fix_value = "sudo /usr/share/nova-host/nova-allow-suspend";
       } else {
-        check.status = health_status_e::warn;
-        check.title = "Sleep isn't available";
-        check.detail = "systemd-logind says this host can't suspend (" + probes.can_suspend + ").";
+        // A choice made in the system's settings (or its hardware), not something to fix.
+        check.title = "Sleep is off on this PC";
+        check.detail = "The system's own settings don't allow sleep (" + probes.can_suspend + "), so devices can't put it to sleep.";
       }
       checks.push_back(std::move(check));
     }
@@ -636,13 +658,30 @@ namespace host_info {
     if (const auto iface = platf::nic::primary_physical_interface(sysfs_net)) {
       probes.wol_interface = *iface;
       probes.wol_mac = platf::nic::mac_of(sysfs_net, *iface).value_or("");
-      probes.ethtool_found = on_path("ethtool");
+      // Often in /usr/sbin, which isn't on a desktop user's PATH.
+      std::string ethtool;
+      for (const auto *path : {"/usr/sbin/ethtool", "/sbin/ethtool", "/usr/bin/ethtool"}) {
+        if (ethtool.empty() && access(path, X_OK) == 0) {
+          ethtool = path;
+        }
+      }
+      if (ethtool.empty() && on_path("ethtool")) {
+        ethtool = "ethtool";
+      }
+      probes.ethtool_found = !ethtool.empty();
       if (probes.ethtool_found) {
-        // Read-only query; `ethtool <iface>` reads Wake-on over netlink without privileges.
-        const auto result = host_commands::run_sync({.id = "ethtool", .name = "ethtool", .cmd = "ethtool " + *iface, .timeout = 3s}, host_commands::build_env({{"LC_ALL", "C"}}));
+        // Read-only query.
+        const auto result = host_commands::run_sync({.id = "ethtool", .name = "ethtool", .cmd = ethtool + " " + *iface, .timeout = 3s}, host_commands::build_env({{"LC_ALL", "C"}}));
         if (const auto wol = platf::nic::parse_ethtool_wol(result.output)) {
           probes.wol_supported = wol->magic_supported();
           probes.wol_enabled = wol->magic_enabled();
+        }
+      }
+      // Most drivers only tell root through ethtool; the kernel's wake-up switch follows the same setting.
+      if (!probes.wol_enabled.has_value()) {
+        if (const auto enabled = platf::nic::wakeup_enabled(sysfs_net, *iface)) {
+          probes.wol_supported = true;
+          probes.wol_enabled = enabled;
         }
       }
     }
@@ -763,6 +802,7 @@ namespace host_info {
     for (const auto &output : outputs) {
       out.push_back({
         {"name", output.name},
+        {"kind", "output"},
         {"index", output.index},
         {"connected", output.connected},
         {"primary", output.primary},
@@ -777,6 +817,35 @@ namespace host_info {
       });
     }
     return out;
+  }
+
+  nlohmann::json displays_json(const std::vector<platf::capture_output_t> &outputs, const std::vector<desktop_entry_t> &desktops) {
+    auto out = displays_json(outputs);
+    const bool monitor = std::ranges::any_of(outputs, &platf::capture_output_t::connected);
+    for (const auto &desktop : desktops) {
+      if (desktop.kind == "screen" && monitor) {
+        continue;
+      }
+      out.push_back({
+        {"name", desktop.name},
+        {"kind", desktop.kind},
+        {"connected", true},
+        {"primary", desktop.kind == "screen"},
+        {"width", desktop.width},
+        {"height", desktop.height},
+        {"mode_width", desktop.width},
+        {"mode_height", desktop.height},
+        {"refresh_hz", desktop.fps},
+        {"configured", false},
+      });
+    }
+    return out;
+  }
+
+  bool is_own_address(const std::string &address) {
+    return std::ranges::any_of(interface_addresses(), [&address](const auto &entry) {
+      return entry.second == address;
+    });
   }
 
   nlohmann::json audio_sinks_json(const std::vector<platf::sink_desc_t> &sinks, const std::string &configured) {
@@ -851,7 +920,13 @@ namespace host_info {
 
   preview_result_t preview_jpeg(const std::string &display, int width) {
     width = std::clamp(width, 160, 1280);
-    const auto target = display.empty() ? config::video.output_name : display;
+    // Without a choice, show what a device sees: the Virtual display while there is one.
+    const auto virtual_target = running_virtual_display();
+    auto desktop = display.empty() && virtual_target ? virtual_target->display : display;
+    if (!own_display.empty() && desktop == own_display) {
+      desktop.clear();
+    }
+    const auto target = desktop.empty() ? config::video.output_name : desktop;
     const auto key = std::format("{}@{}", target, width);
     const auto now = std::chrono::steady_clock::now();
 
@@ -867,7 +942,17 @@ namespace host_info {
     }
 
     std::string error;
-    const auto frame = platf::capture_preview_frame(target, error);
+    std::optional<platf::preview_frame_t> frame;
+    if (target.starts_with(':')) {
+#if defined(__linux__) && defined(SUNSHINE_BUILD_X11)
+      frame = platf::x11_desktops::capture(target, virtual_target && virtual_target->display == target ? virtual_target->xauthority : std::string {});
+#endif
+      if (!frame) {
+        error = "That desktop isn't available any more";
+      }
+    } else {
+      frame = platf::capture_preview_frame(target, error);
+    }
     if (!frame) {
       return {.error = error.empty() ? "Capture unavailable" : error, .http_status = 503};
     }
@@ -890,6 +975,26 @@ namespace host_info {
   std::vector<health_check_t> cached_health() {
     return health_cache.get([] {
       return evaluate_health(collect_health_probes());
+    });
+  }
+
+  std::vector<desktop_entry_t> cached_desktops() {
+    return desktops_cache.get([] {
+      std::vector<desktop_entry_t> desktops;
+#if defined(__linux__) && defined(SUNSHINE_BUILD_X11)
+      std::vector<std::string> known {own_display};
+      if (const auto own = platf::x11_desktops::describe(own_display)) {
+        desktops.push_back({.name = own_display, .kind = "screen", .width = own->width, .height = own->height});
+      }
+      if (const auto target = running_virtual_display()) {
+        known.push_back(target->display);
+        desktops.push_back({.name = target->display, .kind = "virtual", .width = target->width, .height = target->height, .fps = target->fps});
+      }
+      for (const auto &other : platf::x11_desktops::others(known)) {
+        desktops.push_back({.name = other.display, .kind = "other", .width = other.width, .height = other.height});
+      }
+#endif
+      return desktops;
     });
   }
 

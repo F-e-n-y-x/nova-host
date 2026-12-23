@@ -920,7 +920,8 @@ namespace confighttp {
    * @return True when the source may use the web UI.
    */
   bool may_set_first_password(const std::string &address) {
-    return net::from_address(address) == net::PC;
+    // A PC without a screen can only be set up from another device. Its own address counts even when it is a public one.
+    return net::from_address(address) != net::WAN || host_info::is_own_address(address);
   }
 
   bool origin_allowed(const resp_https_t &response, const req_https_t &request) {
@@ -2676,9 +2677,9 @@ namespace confighttp {
       return;
     }
 
-    // Whoever sets the first password owns the host, so that takes someone at this PC.
+    // Whoever sets the first password owns the host, so that never works from the internet.
     if (config::sunshine.username.empty() && !may_set_first_password(net::addr_to_normalized_string(request->remote_endpoint().address()))) {
-      bad_request(response, request, std::format("Set the first password on the PC that runs Nova: open https://localhost:{} there, or run nova-host --creds <username> <password>", net::map_port(PORT_HTTPS)));
+      bad_request(response, request, std::format("Create the first login on the PC that runs Nova (https://localhost:{}) or on a device in the same network", net::map_port(PORT_HTTPS)));
       return;
     }
 
@@ -3391,7 +3392,8 @@ namespace confighttp {
    * @param response The HTTP response object.
    * @param request The HTTP request object.
    *
-   * Each entry has `name`, `index` (legacy numeric `output_name`), `connected`, `primary`,
+   * Each entry has `name`, `kind` (`output`, or a whole desktop: `screen`, `virtual`, `other`),
+   * `index` (legacy numeric `output_name`, outputs only), `connected`, `primary`,
    * `x`/`y`, `width`/`height` (current scanout), `mode_width`/`mode_height`, `refresh_hz`
    * and `configured`.
    *
@@ -3403,7 +3405,7 @@ namespace confighttp {
     }
     print_req(request);
     nlohmann::json output_tree;
-    output_tree["displays"] = host_info::displays_json(host_info::cached_outputs());
+    output_tree["displays"] = host_info::displays_json(host_info::cached_outputs(), host_info::cached_desktops());
     output_tree["status"] = true;
     send_response(response, output_tree);
   }
@@ -4406,7 +4408,18 @@ namespace confighttp {
         getPage(response, request, false);
       }
     };
-    server.resource["^/welcome/?$"]["GET"] = page_handler(false, true);
+    server.resource["^/welcome/?$"]["GET"] = [welcome = page_handler(false, true)](const resp_https_t &response, const req_https_t &request) {
+      // Over the internet nobody can create the login: the page says so instead of showing a form that fails.
+      if (config::sunshine.username.empty()) {
+        const bool here = may_set_first_password(net::addr_to_normalized_string(request->remote_endpoint().address()));
+        const bool told = request->query_string == "elsewhere";
+        if (here == told) {
+          send_redirect(response, request, here ? "/welcome" : "/welcome?elsewhere");
+          return;
+        }
+      }
+      welcome(response, request);
+    };
 
     // rest api
     server.resource["^/api/browse$"]["GET"] = browseDirectory;

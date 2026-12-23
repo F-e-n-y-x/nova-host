@@ -67,7 +67,7 @@ namespace confighttp {
   /**
    * @brief Whether a device may set the very first Web UI password, which makes it the owner of the host.
    * @param address Normalized address of the device.
-   * @return True only for this PC itself.
+   * @return True for this PC and devices on its own network, never from the internet.
    */
   bool may_set_first_password(const std::string &address);
 

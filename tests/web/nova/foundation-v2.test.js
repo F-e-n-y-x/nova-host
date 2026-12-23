@@ -315,3 +315,12 @@ describe('shell + page', () => {
       expect.arrayContaining(['Overview', 'Library', 'Devices', 'Pair a device', 'Settings', 'Logs & diagnostics']))
   })
 })
+
+describe('one search per page', () => {
+  it('pages with their own search field hide the one in the top bar', async () => {
+    const { readFileSync } = await import('node:fs')
+    for (const page of ['Apps.vue', 'Config.vue', 'nova/pages/Devices.vue', 'nova/pages/Logs.vue']) {
+      expect(readFileSync(`src_assets/common/assets/web/${page}`, 'utf8'), page).toMatch(/<NvPage [^>]*hide-search/)
+    }
+  })
+})

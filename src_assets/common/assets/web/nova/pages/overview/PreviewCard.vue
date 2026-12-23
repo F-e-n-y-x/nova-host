@@ -9,7 +9,7 @@
  *        list or null).
  * Emits: details (open session details while live).
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Monitor, RefreshCw } from '@lucide/vue'
 import NvCard from '../../components/NvCard.vue'
@@ -17,7 +17,7 @@ import NvButton from '../../components/NvButton.vue'
 import NvIconButton from '../../components/NvIconButton.vue'
 import NvActionMenu from '../../components/NvActionMenu.vue'
 import NvSkeleton from '../../components/NvSkeleton.vue'
-import { displayLabel, pickDisplay } from './format'
+import { displayLabel, pickDisplay, visibleDisplays } from './format'
 import { previewState, refreshPreview, selectPreviewDisplay, usePreviewWhileVisible } from './usePreview'
 
 const props = defineProps({
@@ -31,17 +31,27 @@ const { t } = useI18n()
 const root = ref(null)
 usePreviewWhileVisible(root)
 
-const current = computed(() => pickDisplay(props.displays || [], previewState.display))
-const chip = computed(() => displayLabel(current.value))
-const displayMenu = computed(() => (props.displays || []).map((d) => ({
+const shown = computed(() => visibleDisplays(props.displays))
+const current = computed(() => pickDisplay(shown.value, previewState.display))
+// Another desktop on the PC (say, a VNC one): worth a look, but no device streams it.
+const other = computed(() => current.value?.kind === 'other')
+// A chosen desktop can end (the Virtual display does with the stream): go back to the default.
+watch(shown, (list) => {
+  if (props.displays && previewState.display && !list.some((d) => d.name === previewState.display)) selectPreviewDisplay('')
+})
+const chip = computed(() => displayLabel(current.value, t))
+const displayMenu = computed(() => shown.value.map((d) => ({
   id: d.name,
-  label: displayLabel(d),
+  label: displayLabel(d, t),
   checked: current.value?.name === d.name,
   onSelect: () => selectPreviewDisplay(d.name),
 })))
-const caption = computed(() => (props.live
-  ? t('nova.overview.preview_live_caption', { device: props.device || t('nova.live.unknown_device') })
-  : t('nova.overview.preview_idle_caption')))
+const caption = computed(() => {
+  if (other.value) return t('nova.overview.preview_other_caption')
+  return props.live
+    ? t('nova.overview.preview_live_caption', { device: props.device || t('nova.live.unknown_device') })
+    : t('nova.overview.preview_idle_caption')
+})
 const fullUrl = computed(() => {
   const q = new URLSearchParams({ w: '1280' })
   if (current.value?.name) q.set('display', current.value.name)
@@ -69,7 +79,7 @@ const alt = computed(() => t('nova.overview.preview_alt', { display: current.val
           <Monitor :size="28" aria-hidden="true" />
           <span>{{ t('nova.overview.preview_unavailable') }}</span>
         </div>
-        <span :class="['nv-pv__badge', { 'nv-pv__badge--live': live }]">
+        <span v-if="!other" :class="['nv-pv__badge', { 'nv-pv__badge--live': live }]">
           <span class="nv-pv__badge-dot" aria-hidden="true"></span>{{ live ? t('nova.live.live') : t('nova.overview.preview_ready') }}
         </span>
         <span class="nv-visually-hidden" aria-live="polite">{{ previewState.unavailable && !previewState.url ? t('nova.overview.preview_unavailable') : '' }}</span>
