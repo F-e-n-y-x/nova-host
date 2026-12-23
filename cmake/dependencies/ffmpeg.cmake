@@ -56,10 +56,16 @@ if(NOT DEFINED FFMPEG_PREPARED_BINARIES)
     # for that exact commit. A fork built with NVENC SDK 12 headers (driver 520+ instead of
     # 570+) can be selected with -DFFMPEG_GITHUB_REPO=<owner>/build-deps.
     set(FFMPEG_GITHUB_REPO "LizardByte/build-deps" CACHE STRING "GitHub repo providing prebuilt FFmpeg releases")
+    option(FFMPEG_ALLOW_LATEST "Use the newest FFmpeg release when the pinned one is unknown" OFF)
     if(FFMPEG_RELEASE_TAG)
         set(FFMPEG_RELEASE_URL "https://github.com/${FFMPEG_GITHUB_REPO}/releases/download/${FFMPEG_RELEASE_TAG}")
         set(FFMPEG_VERSION_DIR "${FFMPEG_DOWNLOAD_DIR}/ffmpeg-${FFMPEG_RELEASE_TAG}")
         message(STATUS "Using FFmpeg from build-deps tag: ${FFMPEG_RELEASE_TAG}")
+    elseif(NOT FFMPEG_ALLOW_LATEST)
+        # Never swap in another FFmpeg silently: a newer one can need other libraries or change behavior.
+        message(FATAL_ERROR "No release tag on the third-party/build-deps commit, so the pinned FFmpeg is unknown. "
+                "Run: git -C third-party/build-deps fetch --tags "
+                "(or pass -DFFMPEG_ALLOW_LATEST=ON to use the newest release)")
     else()
         set(FFMPEG_RELEASE_URL "https://github.com/${FFMPEG_GITHUB_REPO}/releases/latest/download")
         set(FFMPEG_VERSION_DIR "${FFMPEG_DOWNLOAD_DIR}/ffmpeg-latest")
