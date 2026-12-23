@@ -309,3 +309,8 @@ TEST(UtilityLogHexTests, Formats16Bit) {
   const std::string result = util::log_hex(val);
   EXPECT_EQ(result, "0x1234");
 }
+
+TEST(FromHexTests, LongerThanTheTypeKeepsTheLowestDigits) {
+  EXPECT_EQ(util::from_hex<std::uint32_t>("112233445566778899AABBCCDEADBEEF"), 0xDEADBEEF);
+  EXPECT_EQ(util::from_hex<std::uint16_t>("ABCD1234"), 0x1234);
+}

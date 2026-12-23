@@ -647,8 +647,9 @@ namespace util {
       return true;
     };
 
-    auto buf_size = std::count_if(std::begin(hex), std::end(hex), is_convertable) / 2;
-    auto padding = sizeof(T) - buf_size;
+    // Longer text than T can hold keeps its last (lowest) digits instead of running past the buffer.
+    const auto buf_size = std::min<std::size_t>(std::count_if(std::begin(hex), std::end(hex), is_convertable) / 2, sizeof(T));
+    const auto padding = sizeof(T) - buf_size;
 
     const char *data = hex.data() + hex.size() - 1;
 

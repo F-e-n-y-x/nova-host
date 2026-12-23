@@ -1375,6 +1375,13 @@ namespace rtsp_stream {
         config.monitor.framerate = capped;
       }
 
+      // Both are used as divisors once the stream runs.
+      if (config.packetsize < config::PACKETSIZE_MIN || config.packetsize > config::PACKETSIZE_MAX || config.monitor.framerate < 1) {
+        BOOST_LOG(warning) << "Refusing a stream with packet size "sv << config.packetsize << " and "sv << config.monitor.framerate << " fps"sv;
+        respond(sock, session, &option, 400, "BAD REQUEST", req->sequenceNumber, {});
+        return;
+      }
+
       config.monitor.framerateX100 = (int) util::from_view(args.at("x-nv-video[0].clientRefreshRateX100"sv));
       // Validate framerateX100 against framerate. Some clients (e.g. Moonlight Android) send the
       // client display's refresh rate as clientRefreshRateX100, which may differ from the requested

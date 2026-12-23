@@ -22,7 +22,47 @@
 namespace stream {
   std::vector<uint8_t> concat_and_insert(uint64_t insert_size, uint64_t slice_size, const std::string_view &data1, const std::string_view &data2);
   std::optional<std::pair<std::uint16_t, std::string_view>> parse_control_packet(const ENetPacket &packet);
+  std::optional<std::string_view> encrypted_control_body(std::string_view payload);
+  std::optional<std::string_view> encrypted_input_body(std::string_view payload);
 }  // namespace stream
+
+namespace {
+  std::string control_packet(std::uint16_t length, std::size_t body) {
+    std::string packet {static_cast<char>(length & 0xFF), static_cast<char>(length >> 8)};
+    return packet + std::string(4, 's') + std::string(body, 'c');
+  }
+
+  std::string input_packet(std::uint32_t length, std::size_t body) {
+    std::string packet;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+      packet += static_cast<char>(length >> shift & 0xFF);
+    }
+    return packet + std::string(body, 'c');
+  }
+}  // namespace
+
+TEST(ControlPacketLength, AcceptsWhatThePacketHolds) {
+  EXPECT_EQ(stream::encrypted_control_body(control_packet(4 + 20, 20)), std::string(20, 'c'));
+  EXPECT_EQ(stream::encrypted_control_body(control_packet(4 + 20, 30)), std::string(20, 'c'));
+  EXPECT_EQ(stream::encrypted_input_body(input_packet(16, 16)), std::string(16, 'c'));
+  EXPECT_EQ(stream::encrypted_input_body(input_packet(40, 40)), std::string(40, 'c'));
+}
+
+TEST(ControlPacketLength, RefusesMoreThanThePacketHolds) {
+  EXPECT_FALSE(stream::encrypted_control_body(control_packet(4 + 21, 20)));
+  EXPECT_FALSE(stream::encrypted_control_body(control_packet(0xFFFF, 20)));
+  EXPECT_FALSE(stream::encrypted_input_body(input_packet(17, 16)));
+  EXPECT_FALSE(stream::encrypted_input_body(input_packet(0xFFFFFFFF, 16)));
+}
+
+TEST(ControlPacketLength, RefusesTooShortPackets) {
+  EXPECT_FALSE(stream::encrypted_control_body(""));
+  EXPECT_FALSE(stream::encrypted_control_body("a"));
+  EXPECT_FALSE(stream::encrypted_control_body(control_packet(23, 40)));
+  EXPECT_FALSE(stream::encrypted_input_body(""));
+  EXPECT_FALSE(stream::encrypted_input_body("abc"));
+  EXPECT_FALSE(stream::encrypted_input_body(input_packet(15, 16)));
+}
 
 TEST(ConcatAndInsertTests, ConcatNoInsertionTest) {
   char b1[] = {'a', 'b'};

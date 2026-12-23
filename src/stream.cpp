@@ -736,6 +736,68 @@ namespace stream {
     };
   }
 
+  /**
+   * @brief Find the tag and ciphertext of an encrypted control packet.
+   *
+   * @param payload Packet after its type: 16-bit little-endian length, 32-bit sequence number, tag, ciphertext.
+   * @return The tag and ciphertext, or `std::nullopt` when the length is too small or exceeds the packet.
+   */
+  std::optional<std::string_view> encrypted_control_body(std::string_view payload) {
+    constexpr std::size_t kSeq = sizeof(std::uint32_t);
+    constexpr std::size_t kMinLength = kSeq + crypto::cipher::tag_size + 4;  // 4: the inner packet's type and length
+
+    std::uint16_t length;
+    if (payload.size() < sizeof(length)) {
+      return std::nullopt;
+    }
+    std::memcpy(&length, payload.data(), sizeof(length));
+    length = util::endian::little(length);
+    payload.remove_prefix(sizeof(length));
+    if (length < kMinLength || length > payload.size()) {
+      return std::nullopt;
+    }
+    return payload.substr(kSeq, length - kSeq);
+  }
+
+  /**
+   * @brief Find the tag and ciphertext of a separately encrypted input packet (older clients).
+   *
+   * @param payload Packet after its type: 32-bit big-endian length, tag, ciphertext.
+   * @return The tag and ciphertext, or `std::nullopt` when the length is too small or exceeds the packet.
+   */
+  std::optional<std::string_view> encrypted_input_body(std::string_view payload) {
+    std::uint32_t length;
+    if (payload.size() < sizeof(length)) {
+      return std::nullopt;
+    }
+    std::memcpy(&length, payload.data(), sizeof(length));
+    length = util::endian::big(length);
+    payload.remove_prefix(sizeof(length));
+    if (length < crypto::cipher::tag_size || length > payload.size()) {
+      return std::nullopt;
+    }
+    return payload.substr(0, length);
+  }
+
+  /**
+   * @brief Read a fixed set of numbers from the start of a control packet.
+   *
+   * @tparam T Number type.
+   * @tparam N How many to read.
+   * @param payload Packet after its type.
+   * @return The numbers, or `std::nullopt` when the packet is too short.
+   */
+  template<class T, std::size_t N>
+  std::optional<std::array<T, N>> read_numbers(std::string_view payload) {
+    std::array<T, N> numbers;
+    if (payload.size() < sizeof(numbers)) {
+      BOOST_LOG(warning) << "Control: ignoring a packet of "sv << payload.size() << " bytes, expected "sv << sizeof(numbers);
+      return std::nullopt;
+    }
+    std::memcpy(numbers.data(), payload.data(), sizeof(numbers));
+    return numbers;
+  }
+
   session_t *control_server_t::get_session(const net::peer_t peer, uint32_t connect_data) {
     {
       // Fast path - look up existing session by peer
@@ -1405,11 +1467,14 @@ namespace stream {
     });
 
     server->map(packetTypes[IDX_LOSS_STATS], [&](session_t *session, const std::string_view &payload) {
-      int32_t *stats = (int32_t *) payload.data();
-      auto count = stats[0];
-      std::chrono::milliseconds t {stats[1]};
+      const auto stats = read_numbers<std::int32_t, 4>(payload);
+      if (!stats) {
+        return;
+      }
+      auto count = (*stats)[0];
+      std::chrono::milliseconds t {(*stats)[1]};
 
-      auto lastGoodFrame = stats[3];
+      auto lastGoodFrame = (*stats)[3];
 
       if (session->stats && count >= 0) {
         session->stats->record_loss(static_cast<std::uint32_t>(count), std::chrono::steady_clock::now());
@@ -1431,9 +1496,11 @@ namespace stream {
     });
 
     server->map(packetTypes[IDX_INVALIDATE_REF_FRAMES], [&](session_t *session, const std::string_view &payload) {
-      auto frames = (std::int64_t *) payload.data();
-      auto firstFrame = frames[0];
-      auto lastFrame = frames[1];
+      const auto frames = read_numbers<std::int64_t, 2>(payload);
+      if (!frames) {
+        return;
+      }
+      const auto [firstFrame, lastFrame] = *frames;
 
       BOOST_LOG(debug)
         << "type [IDX_INVALIDATE_REF_FRAMES]"sv << std::endl
@@ -1446,8 +1513,12 @@ namespace stream {
     server->map(packetTypes[IDX_INPUT_DATA], [&](session_t *session, const std::string_view &payload) {
       BOOST_LOG(debug) << "type [IDX_INPUT_DATA]"sv;
 
-      auto tagged_cipher_length = util::endian::big(*(int32_t *) payload.data());
-      std::string_view tagged_cipher {payload.data() + sizeof(tagged_cipher_length), (size_t) tagged_cipher_length};
+      const auto body = encrypted_input_body(payload);
+      if (!body) {
+        BOOST_LOG(warning) << "Control: ignoring an input packet with a wrong length"sv;
+        return;
+      }
+      const auto tagged_cipher = *body;
 
       std::vector<uint8_t> plaintext;
 
@@ -1462,7 +1533,7 @@ namespace stream {
         return;
       }
 
-      if (tagged_cipher_length >= 16 + iv.size()) {
+      if (tagged_cipher.size() >= 16 + iv.size()) {
         std::copy(payload.end() - 16, payload.end(), std::begin(iv));
       }
 
@@ -1477,16 +1548,13 @@ namespace stream {
 
       auto header = (control_encrypted_p) (payload.data() - 2);
 
-      auto length = util::endian::little(header->length);
-      auto seq = util::endian::little(header->seq);
-
-      if (length < (16 + 4 + 4)) {
-        BOOST_LOG(warning) << "Control: Runt packet"sv;
+      const auto body = encrypted_control_body(payload);
+      if (!body) {
+        BOOST_LOG(warning) << "Control: ignoring an encrypted packet with a wrong length"sv;
         return;
       }
-
-      auto tagged_cipher_length = length - 4;
-      std::string_view tagged_cipher {(char *) header->payload(), (size_t) tagged_cipher_length};
+      const auto tagged_cipher = *body;
+      auto seq = util::endian::little(header->seq);
 
       auto &cipher = session->control.cipher;
       auto &iv = session->control.incoming_iv;

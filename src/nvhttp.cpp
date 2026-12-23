@@ -3463,6 +3463,10 @@ namespace nvhttp {
     https_server.resource["^/api/v1/clipboard/blob/([a-fA-F0-9-]+)$"]["GET"] = clipboard_blob_get;
     https_server.resource["^/clipboard/file/([a-fA-F0-9-]+)$"]["GET"] = clipboard_file_get;
 
+    // The web server calls on_error without checking it on a cut-off chunked request; an unset one ends the process.
+    https_server.on_error = [](const auto &, const auto &) {};
+    http_server.on_error = [](const auto &, const auto &) {};
+
     https_server.config.reuse_address = true;
     https_server.config.address = net::get_bind_address(address_family);
     https_server.config.port = port_https;

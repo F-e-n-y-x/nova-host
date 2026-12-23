@@ -4355,6 +4355,8 @@ namespace confighttp {
     server.resource["^/images/logo-sunshine-45.png$"]["GET"] = getSunshineLogoImage;
     server.resource["^/assets\\/.+$"]["GET"] = getAsset;
 
+    // The web server calls on_error without checking it on a cut-off chunked request; an unset one ends the process.
+    server.on_error = [](const auto &, const auto &) {};
     server.config.reuse_address = true;
     server.config.address = net::get_bind_address(address_family);
     server.config.port = port_https;
