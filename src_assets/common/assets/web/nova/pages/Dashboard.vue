@@ -51,12 +51,6 @@ const update = computed(() => {
   return updates.available.value ? s.latest.tag : ''
 })
 
-const updateHint = computed(() => {
-  const error = updates.status.value?.error
-  if (error === 'private' || error === 'not_found' || error === 'unauthorized' || error === 'bad_token') return t('nova.update.needs_token')
-  return ''
-})
-
 const encoderCell = computed(() => {
   const enc = o.hostInfo.data.value?.encoders
   if (enc?.active) return { value: encoderLabel(enc.active), sub: (enc.codecs || []).join(' · ') }
@@ -113,8 +107,7 @@ const cells = computed(() => {
       value: t('nova.overview.paired', { n: devices.length }, devices.length),
       sub: streaming.value ? t('nova.overview.streaming_count', { n: streamingUuids.value.size }) : (enabled === devices.length ? t('nova.overview.all_allowed') : t('nova.overview.allowed_count', { n: enabled })) },
     { key: 'nova', label: 'Nova', icon: ShieldCheck, value: shortVersion(version.value) || '—', loading,
-      sub: update.value ? t('nova.overview.update_to', { version: update.value }) : (update.value === '' ? t('nova.overview.up_to_date') : updateHint.value),
-      to: updateHint.value ? '/settings#updates' : undefined },
+      sub: update.value ? t('nova.overview.update_to', { version: update.value }) : (update.value === '' ? t('nova.overview.up_to_date') : '') },
   ]
 })
 
@@ -181,11 +174,6 @@ async function closeApp() {
   }
 }
 
-const detailsOpen = ref(false)
-function showDetails() {
-  detailsOpen.value = true
-  toast.info(t('nova.overview.details_soon'))
-}
 </script>
 
 <template>
@@ -210,7 +198,7 @@ function showDetails() {
       <NvAttention v-if="issues.length" :issues="issues" class="nv-ov__full" @ignore="ignoreIssue" />
 
       <PreviewCard v-if="o.displays.data.value !== null || previewState.available !== false" :live="streaming"
-                   :device="session?.client_name || ''" :displays="o.displays.data.value" class="nv-ov__c7" @details="showDetails" />
+                   :device="session?.client_name || ''" :displays="o.displays.data.value" class="nv-ov__c7" />
       <StreamHealthCard v-if="live.state.available !== false || o.history.data.value !== null" :session="session"
                         :history="o.history.data.value" :loading="o.history.loading.value && live.state.available === null" class="nv-ov__c5" />
 

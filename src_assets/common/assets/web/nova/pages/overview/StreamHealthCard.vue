@@ -22,7 +22,6 @@ const props = defineProps({
   history: { type: Array, default: null },
   loading: { type: Boolean, default: false },
 })
-defineEmits(['history'])
 
 const { t, locale } = useI18n()
 
@@ -126,9 +125,8 @@ const recent = computed(() => {
       <span class="nv-sh__hint">{{ t('nova.overview.health_none_desc') }}</span>
     </div>
 
-    <div class="nv-sh__recent-head">
+    <div v-if="recent.length || session" class="nv-sh__recent-head">
       <h3 class="nv-sh__h3">{{ t('nova.overview.recent_sessions') }}</h3>
-      <button v-if="history?.length" type="button" class="nv-linkbtn" @click="$emit('history')">{{ t('nova.overview.history') }}</button>
     </div>
     <ul v-if="recent.length" class="nv-sh__recent">
       <li v-for="r in recent" :key="r.key" class="nv-sh__row">
@@ -140,7 +138,7 @@ const recent = computed(() => {
         <span class="nv-mono nv-sh__codec">{{ r.codec }}</span>
       </li>
     </ul>
-    <p v-else class="nv-sh__none">{{ t('nova.overview.no_sessions') }}</p>
+    <p v-else-if="session" class="nv-sh__none">{{ t('nova.overview.no_sessions') }}</p>
   </NvCard>
 </template>
 

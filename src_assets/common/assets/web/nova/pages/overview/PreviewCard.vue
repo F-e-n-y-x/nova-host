@@ -7,7 +7,6 @@
  *
  * Props: live (a stream is running), device (name of the watching device), displays (/api/displays
  *        list or null).
- * Emits: details (open session details while live).
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -25,7 +24,6 @@ const props = defineProps({
   device: { type: String, default: '' },
   displays: { type: Array, default: null },
 })
-defineEmits(['details'])
 
 const { t } = useI18n()
 const root = ref(null)
@@ -87,8 +85,7 @@ const alt = computed(() => t('nova.overview.preview_alt', { display: current.val
 
       <div class="nv-pv__foot">
         <span class="nv-pv__caption">{{ caption }}</span>
-        <NvButton v-if="live" size="sm" @click="$emit('details')">{{ t('nova.overview.session_details') }}</NvButton>
-        <NvButton v-else size="sm" :href="fullUrl" target="_blank" rel="noopener">{{ t('nova.overview.open_full_preview') }}</NvButton>
+        <NvButton size="sm" :href="fullUrl" target="_blank" rel="noopener">{{ t('nova.overview.open_full_preview') }}</NvButton>
       </div>
   </NvCard>
 </template>

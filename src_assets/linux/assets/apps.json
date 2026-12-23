@@ -4,26 +4,8 @@
   },
   "apps": [
     {
-      "name": "Headless",
-      "image-path": "desktop.png",
-      "prep-cmd": [
-        {
-          "do": "nova-display headless",
-          "undo": "nova-display restore",
-          "elevated": "false"
-        }
-      ]
-    },
-    {
-      "name": "Extend",
-      "image-path": "desktop.png",
-      "prep-cmd": [
-        {
-          "do": "nova-display dual",
-          "undo": "nova-display restore",
-          "elevated": "false"
-        }
-      ]
+      "name": "Desktop",
+      "image-path": "desktop.png"
     },
     {
       "name": "Steam Big Picture",

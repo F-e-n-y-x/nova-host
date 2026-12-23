@@ -1,0 +1,19 @@
+#!/bin/sh
+# Start Nova if needed and open its web page. The "Nova" entry of the desktop's app menu runs this.
+systemctl --user start --no-block app-io.github.f_e_n_y_x.NovaHost.service
+
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/nova-host/nova-host.conf"
+port=$(sed -n 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$conf" 2>/dev/null | tail -n 1)
+port=$((${port:-47989} + 1))
+
+# Nova takes some seconds to start: wait until something listens on the port (state 0A).
+listening=$(printf ':%04X [0-9A-F]*:0000 0A ' "$port")
+tries=0
+until cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -q "$listening" ; do
+  tries=$((tries + 1))
+  if [ "$tries" -gt 60 ] ; then
+    break # open the page anyway: the browser then says that Nova doesn't answer
+  fi
+  sleep 0.5
+done
+exec xdg-open "https://localhost:$port"

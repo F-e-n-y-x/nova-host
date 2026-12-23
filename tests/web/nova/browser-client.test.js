@@ -113,7 +113,7 @@ describe('Play in browser dialog', () => {
     await flushPromises()
     const dialog = document.querySelector('[role="dialog"]')
     expect(dialog.textContent).toContain('Play Desktop in a browser')
-    expect(dialog.querySelector('[aria-pressed="true"]').textContent).toBe('Mirror desktop')
+    expect(dialog.querySelector('[aria-pressed="true"]').textContent).toBe('PC’s screen')
     expect(dialog.textContent).toContain('not reachable')
     const open = dialog.querySelector('[data-nv-play]')
     expect(open.getAttribute('target')).toBe('_blank')
@@ -202,7 +202,7 @@ describe('Play in browser page', () => {
     // Same tab (the stream plays here), same host name as this page, the display choice passed on.
     expect(links[1].getAttribute('target')).toBeNull()
     expect(links[1].getAttribute('href')).toBe(`https://${location.hostname}:47995/nova/play?app=Hades+II&display=virtual`)
-    ;[...document.querySelectorAll('[aria-pressed]')].find((b) => b.textContent === 'Mirror desktop').click()
+    ;[...document.querySelectorAll('[aria-pressed]')].find((b) => b.textContent === 'PC’s screen').click()
     await flushPromises()
     expect(document.querySelector('[data-nv-browser-play]').getAttribute('href')).toMatch(/display=mirror$/)
     expect(document.querySelector('[data-nv-web-client-url]').textContent).toBe(`https://${location.hostname}:47995`)
