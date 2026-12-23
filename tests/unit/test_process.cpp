@@ -556,3 +556,15 @@ TEST(ProcessTest, TwoThreadsQuittingTheSameAppUndoItOnce) {
   EXPECT_EQ(p.running(), 0);
 }
 #endif
+
+TEST(ProcAppGamepad, GamesNovaStartsGetXboxUnlessTheyPickAType) {
+  using enum nova_perf::launcher_e;
+  EXPECT_EQ(proc::app_gamepad_choice("", proton), "game");
+  EXPECT_EQ(proc::app_gamepad_choice("", command), "game");
+  EXPECT_EQ(proc::app_gamepad_choice("", lutris), "game");
+  // Steam Input serves PlayStation pads to Steam games; the desktop keeps the client's type.
+  EXPECT_EQ(proc::app_gamepad_choice("", steam), "");
+  EXPECT_EQ(proc::app_gamepad_choice("", none), "");
+  EXPECT_EQ(proc::app_gamepad_choice("ds5", proton), "ds5");
+  EXPECT_EQ(proc::app_gamepad_choice("switch", steam), "switch");
+}

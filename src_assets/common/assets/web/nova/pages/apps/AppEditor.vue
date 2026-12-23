@@ -45,7 +45,7 @@ import EnvVarsReference from './EnvVarsReference.vue'
 import FileBrowserDialog from './FileBrowserDialog.vue'
 import CoverFinderDialog from './CoverFinderDialog.vue'
 import { fetchJson, postJson } from '../../api'
-import { PERF_LIMITS, buildPayload, formFromApp, formsDiffer, newAppForm, perfLauncher, validateForm } from './appForm'
+import { PERF_GAMEPADS, PERF_LIMITS, buildPayload, formFromApp, formsDiffer, newAppForm, perfLauncher, validateForm } from './appForm'
 import { applyArtwork, appRunner, appSource, artUrl, candidateUrl, pollJob, searchArtwork } from '../library/libraryApi'
 import { imageToPngBase64, uploadCoverData } from '../library/artworkUpload'
 
@@ -90,6 +90,8 @@ const powerOptions = computed(() => [
   { value: 'performance', label: t('nova.apps.perf_power_performance') },
   { value: 'balanced', label: t('nova.apps.perf_power_balanced') },
 ])
+/** Virtual controller choices for this game. */
+const gamepadOptions = computed(() => PERF_GAMEPADS.map((value) => ({ value, label: t(`nova.apps.perf_gamepad_${value}`) })))
 /** Launch variables (frame limit, FSR, sharpening, overlay) can't reach games Steam or nothing starts. */
 const perfEnvApplies = computed(() => !['steam', 'none'].includes(perfLauncher(form.value)))
 const isNew = computed(() => props.index === -1)
@@ -451,6 +453,7 @@ defineExpose({ isDirty, askDiscard, openArtwork })
                        :min="0" :max="PERF_LIMITS.maxBitrateMbps" :step="0.5" :hint="t('nova.apps.perf_bitrate_hint')" :id="FIELD_IDS.perfBitrate"
                        :error="errors.perfBitrate ? t(errors.perfBitrate) : ''" />
         <NvSelect v-model="form['nova-perf'].power" :label="t('nova.apps.perf_power')" :hint="t('nova.apps.perf_power_hint')" :options="powerOptions" />
+        <NvSelect id="nv-app-perf-gamepad" v-model="form['nova-perf'].gamepad" :label="t('nova.apps.perf_gamepad')" :hint="t('nova.apps.perf_gamepad_hint')" :options="gamepadOptions" />
       </section>
 
       <details class="nv-editor__advanced">

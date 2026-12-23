@@ -74,6 +74,9 @@ export const PERF_LIMITS = { fpsCap: 1000, fsr: 5, minBitrateMbps: 0.5, maxBitra
 /** Power modes a profile can ask for ('default' follows the host's power mode setting). */
 export const PERF_POWER_MODES = ['default', 'performance', 'balanced']
 
+/** Virtual controller types a game can ask for ('auto': Xbox for games, see docs/configuration.md). */
+export const PERF_GAMEPADS = ['auto', 'xbox', 'ds5', 'ds4', 'switch']
+
 /**
  * How the host starts an app, like src/nova_perf.cpp launcher_of(). Launch variables (frame rate
  * limit, FSR, sharpening, overlay) don't reach games Steam starts; the stream settings apply anyway.
@@ -96,7 +99,7 @@ export function perfLauncher(app) {
  * saved before it existed keep the FSR, frame rate limit and MangoHud options `nova-compat` held.
  *
  * @param {object} [app] Stored application.
- * @returns {{fps_cap: number|null, fsr: string, vkbasalt: boolean, vkbasalt_cas: number, mangohud: boolean, bitrate_mbps: number|null, power: string}} Form state.
+ * @returns {{fps_cap: number|null, fsr: string, vkbasalt: boolean, vkbasalt_cas: number, mangohud: boolean, bitrate_mbps: number|null, power: string, gamepad: string}} Form state.
  */
 export function perfForm(app = {}) {
   const stored = app?.['nova-perf'] && typeof app['nova-perf'] === 'object'
@@ -111,6 +114,7 @@ export function perfForm(app = {}) {
     mangohud: stored.mangohud === true,
     bitrate_mbps: kbps > 0 ? kbps / 1000 : null,
     power: PERF_POWER_MODES.includes(stored.power) ? stored.power : 'default',
+    gamepad: PERF_GAMEPADS.includes(stored.gamepad) ? stored.gamepad : 'auto',
   }
 }
 
@@ -135,6 +139,7 @@ export function perfPayload(form) {
     out.bitrate_kbps = Math.round(Math.min(PERF_LIMITS.maxBitrateMbps, Math.max(PERF_LIMITS.minBitrateMbps, mbps)) * 1000)
   }
   if (form?.power === 'performance' || form?.power === 'balanced') out.power = form.power
+  if (PERF_GAMEPADS.includes(form?.gamepad) && form.gamepad !== 'auto') out.gamepad = form.gamepad
   return Object.keys(out).length ? out : null
 }
 

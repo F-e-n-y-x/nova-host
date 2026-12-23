@@ -518,6 +518,7 @@ namespace stream {
     std::jthread videoThread;  ///< Video thread.
 
     std::chrono::steady_clock::time_point pingTimeout;  ///< Deadline for receiving the next client ping.
+    std::atomic_bool input_released {false};  ///< Nova: held input was released because the client went quiet.
 
     safe::shared_t<broadcast_ctx_t>::ptr_t broadcast_ref;  ///< Shared broadcast context retained while the session is active.
 
@@ -903,6 +904,7 @@ namespace stream {
       }
 
       session->pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
+      session->input_released = false;
 
       switch (event.type) {
         case ENET_EVENT_TYPE_RECEIVE:
@@ -1649,6 +1651,15 @@ namespace stream {
           }
 
           auto session = *pos;
+
+          // Nova: clients ping every 100 ms. After 1.5 s of silence the client is gone or stuck, so
+          // release what it holds now instead of letting keys repeat and sticks stay pushed until
+          // the ping timeout ends the session.
+          if (input_silence_exceeded(now, session->pingTimeout, config::stream.ping_timeout) && session->input &&
+              !session->input_released.exchange(true)) {
+            BOOST_LOG(info) << "No word from the client for "sv << INPUT_RELEASE_SILENCE.count() << " ms; releasing its held keys, buttons and sticks"sv;
+            input::reset(session->input, session->mail);
+          }
 
           if (now > session->pingTimeout) {
             auto address = session->control.peer ? platf::from_sockaddr((sockaddr *) &session->control.peer->address.address) : session->control.expected_peer_address;
@@ -2720,7 +2731,7 @@ namespace stream {
       // Losing an input kind mid-stream must not leave keys, buttons or sticks held down.
       const auto revoked_input = previous & ~permissions & client_permissions::input_all;
       if (revoked_input != 0 && session.input) {
-        input::reset(session.input);
+        input::reset(session.input, session.mail);
       }
     }
 
@@ -2789,7 +2800,7 @@ namespace stream {
       session.controlEnd.view();
       // Reset input on session stop to avoid stuck repeated keys
       BOOST_LOG(debug) << "Resetting Input..."sv;
-      input::reset(session.input);
+      input::reset(session.input, session.mail);
 
       // Keep `stats` alive with the session: the shared broadcast thread may still hold queued packets for it.
       stream_stats::end_session(session.stats);

@@ -10,6 +10,7 @@ extern "C" {
 
 // standard includes
 #include <algorithm>
+#include <atomic>
 #include <bitset>
 #include <chrono>
 #include <cmath>
@@ -317,6 +318,7 @@ namespace input {
 
     std::vector<gamepad_t> gamepads;  ///< Virtual gamepad slots tracked for the stream.
     std::uint64_t connection_generation = 0;  ///< Nova: bumped on every resume; guards the stale-pad cleanup.
+    std::atomic<const void *> owner_mail {nullptr};  ///< Nova: mailbox of the session that allocated this state last.
     /**
      * Nova: this connection has played a pad of its own (claimed a kept one or got a new one).
      * Until it has, the pads kept from the previous connection stay: the game still holds them,
@@ -1391,6 +1393,24 @@ namespace input {
   }
 
   /**
+   * @brief Nova: whether a motion sample is a player turning the pad or phone, not sensor noise.
+   *
+   * @param packet Controller motion packet.
+   * @return `true` for a gyro sample of at least 45 deg/s on any axis (accelerometer samples never count).
+   */
+  bool is_deliberate_motion(PSS_CONTROLLER_MOTION_PACKET packet) {
+    constexpr float threshold_dps = 45.0F;
+    if (packet->motionType != LI_MOTION_TYPE_GYRO) {
+      return false;
+    }
+    const auto turned = [](netfloat value) {
+      const auto v = from_netfloat(value);
+      return std::isfinite(v) && std::abs(v) >= threshold_dps;
+    };
+    return turned(packet->x) || turned(packet->y) || turned(packet->z);
+  }
+
+  /**
    * @brief Move an unclaimed pad kept from the previous connection to a controller number.
    *
    * The pad with the lowest global slot is taken, so the first controller used after a
@@ -1539,6 +1559,13 @@ namespace input {
     }
     // Nova: create the virtual pad on the controller's first real input (see gamepad_t).
     gamepad.pending_arrival = arrival;
+    // Ask for motion now, so turning the pad (or phone) counts as that first input. The pad's
+    // profile stops the samples again if it has no motion sensors.
+    if ((arrival.capabilities & (LI_CCAP_ACCEL | LI_CCAP_GYRO)) && input->feedback_queue) {
+      const auto n = packet->controllerNumber;
+      input->feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(n, LI_MOTION_TYPE_ACCEL, 100));
+      input->feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(n, LI_MOTION_TYPE_GYRO, 100));
+    }
     BOOST_LOG(debug) << "Controller "sv << (int) packet->controllerNumber << " announced; its virtual pad is created on first input"sv;
   }
 
@@ -1727,6 +1754,11 @@ namespace input {
     }
 
     auto &gamepad = input->gamepads[packet->controllerNumber];
+    // Nova: aiming with the gyro is real input too, so a pad played by motion alone gets created.
+    if (gamepad.id < 0 && gamepad.pending_arrival && is_deliberate_motion(packet)) {
+      const auto arrival = *gamepad.pending_arrival;
+      static_cast<void>(alloc_gamepad(input, packet->controllerNumber, arrival));
+    }
     if (gamepad.id < 0) {
       // Debug, not warning: clients legitimately stream motion/touch/battery/state packets for
       // gamepad slots the host has not allocated, so this fires once per packet and floods the log.
@@ -1816,16 +1848,26 @@ namespace input {
         return;
       }
     } else if ((packet->activeGamepadMask & (1 << packet->controllerNumber)) && gamepad.stale) {
-      // The previous connection's pad at this number: it is in use again.
+      // The previous connection's pad at this number, or one the client briefly dropped: in use again.
+      BOOST_LOG(info) << "Controller "sv << (int) packet->controllerNumber << " is back on gamepad "sv << gamepad.id;
       gamepad.stale = false;
       mark_gamepad_used(input);
     } else if (!(packet->activeGamepadMask & (1 << packet->controllerNumber)) && gamepad.id < 0) {
       gamepad.pending_arrival.reset();
       return;
     } else if (!(packet->activeGamepadMask & (1 << packet->controllerNumber)) && gamepad.id >= 0) {
-      // If this is the final event for a gamepad being removed, free the gamepad and return.
-      ::input::free_gamepad(platf_input, gamepad.id);
-      gamepad.id = -1;
+      // Nova: the client dropped this controller (Nebula does when its on-screen controls hide).
+      // Unplugging the virtual pad at once made games see a disconnect and a replug, possibly of
+      // another type. Release it, then keep the pad for the grace period: if the controller comes
+      // back it continues on the same pad; if not, it goes like a reconnect's leftover.
+      if (!gamepad.stale) {
+        BOOST_LOG(info) << "Controller "sv << (int) packet->controllerNumber << " left; gamepad "sv << gamepad.id << " stays for "sv
+                        << std::chrono::duration_cast<std::chrono::seconds>(stale_gamepad_grace).count() << " s in case it comes back"sv;
+        gamepad.stale = true;
+        gamepad.gamepad_state = {};
+        platf::gamepad_update(platf_input, gamepad.id, platf::gamepad_state_t {});
+        schedule_stale_release(input);
+      }
       return;
     }
 
@@ -2510,6 +2552,14 @@ namespace input {
     task_pool.push(reset_input_state, input);
   }
 
+  void reset(std::shared_ptr<input_t> &input, const safe::mail_t &mail) {
+    if (input->owner_mail.load() != mail.get()) {
+      BOOST_LOG(debug) << "Not resetting input: a newer session of this device uses it"sv;
+      return;
+    }
+    reset(input);
+  }
+
   void terminate_gamepads() {
     retained_input_map_t inputs;
     {
@@ -2632,6 +2682,7 @@ namespace input {
       }
     }
 
+    input->owner_mail = mail.get();
     if (resumed) {
       dispatch_input_task([input, mail = std::move(mail)]() {
         rebind_input(input, mail);
@@ -2693,6 +2744,22 @@ namespace input {
       packet.type = type;
       packet.capabilities = util::endian::little(capabilities);
       packet.supportedButtonFlags = util::endian::little<std::uint32_t>(0xFFFF);
+      ::input::passthrough(input, &packet);
+    }
+
+    bool owns_input(const std::shared_ptr<input_t> &input, const safe::mail_t &mail) {
+      return input->owner_mail.load() == mail.get();
+    }
+
+    void send_controller_motion(std::shared_ptr<input_t> &input, std::uint8_t controller_number, std::uint8_t motion_type, float x, float y, float z) {
+      SS_CONTROLLER_MOTION_PACKET packet {};
+      packet.header.size = util::endian::big<std::uint32_t>(sizeof(packet) - sizeof(packet.header.size));
+      packet.header.magic = util::endian::little<std::uint32_t>(SS_CONTROLLER_MOTION_MAGIC);
+      packet.controllerNumber = controller_number;
+      packet.motionType = motion_type;
+      boost::endian::endian_store<float, sizeof(float), boost::endian::order::little>(packet.x, x);
+      boost::endian::endian_store<float, sizeof(float), boost::endian::order::little>(packet.y, y);
+      boost::endian::endian_store<float, sizeof(float), boost::endian::order::little>(packet.z, z);
       ::input::passthrough(input, &packet);
     }
 

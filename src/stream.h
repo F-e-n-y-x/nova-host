@@ -5,6 +5,7 @@
 #pragma once
 
 // standard includes
+#include <chrono>
 #include <utility>
 
 // lib includes
@@ -23,6 +24,20 @@ namespace stream {
   constexpr auto MIC_STREAM_PORT = 12;  ///< Nova base-port offset for the remote microphone UDP stream (Foundation-compatible).
 
   struct session_t;
+
+  constexpr std::chrono::milliseconds INPUT_RELEASE_SILENCE {1500};  ///< Nova: client silence after which its held input is released.
+
+  /**
+   * @brief Nova: whether the client has been silent long enough to release its held input.
+   *
+   * @param now Current time.
+   * @param ping_deadline The session's ping deadline (last client packet + @p ping_timeout).
+   * @param ping_timeout Configured ping timeout; one no longer than the silence threshold disables this.
+   * @return True once INPUT_RELEASE_SILENCE has passed since the last client packet.
+   */
+  inline bool input_silence_exceeded(std::chrono::steady_clock::time_point now, std::chrono::steady_clock::time_point ping_deadline, std::chrono::steady_clock::duration ping_timeout) {
+    return ping_timeout > INPUT_RELEASE_SILENCE && now > ping_deadline - ping_timeout + INPUT_RELEASE_SILENCE;
+  }
 
   /**
    * @brief Stream configuration shared by capture and network senders.

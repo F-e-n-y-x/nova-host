@@ -12,10 +12,12 @@ const GAME = { name: 'Cyberpunk 2077', cmd: '"/usr/libexec/nova-host/nova-proton
 
 describe('performance profile form', () => {
   it('round-trips every setting and leaves defaults out', () => {
-    const stored = { fps_cap: 60, fsr: 3, vkbasalt: true, vkbasalt_cas: 80, mangohud: true, bitrate_kbps: 40000, power: 'performance' }
+    const stored = { fps_cap: 60, fsr: 3, vkbasalt: true, vkbasalt_cas: 80, mangohud: true, bitrate_kbps: 40000, power: 'performance', gamepad: 'ds4' }
     expect(perfPayload(perfForm({ 'nova-perf': stored }))).toEqual(stored)
     expect(perfPayload(perfForm({}))).toBeNull()
     expect(perfForm({}).power).toBe('default')
+    expect(perfForm({}).gamepad).toBe('auto')
+    expect(perfForm({ 'nova-perf': { gamepad: 'gamecube' } }).gamepad).toBe('auto')
     expect(perfForm({ 'nova-perf': { bitrate_kbps: 25500 } }).bitrate_mbps).toBe(25.5)
   })
 
@@ -82,6 +84,21 @@ describe('AppEditor Performance section', () => {
     await flushPromises()
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(body['nova-perf']).toEqual({ fps_cap: 72 })
+    w.unmount()
+  })
+
+  it('saves the game\'s controller type', async () => {
+    const w = mountNova(AppEditor, { props: { open: true, app: GAME, index: 0, platform: 'linux' } })
+    await nextTick()
+    const select = document.getElementById('nv-app-perf-gamepad')
+    expect([...select.options].map((o) => o.value)).toEqual(['auto', 'xbox', 'ds5', 'ds4', 'switch'])
+    expect(select.value).toBe('auto')
+    select.value = 'ds5'
+    select.dispatchEvent(new Event('change'))
+    await nextTick()
+    document.getElementById('nv-app-editor').dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)['nova-perf']).toEqual({ gamepad: 'ds5' })
     w.unmount()
   })
 

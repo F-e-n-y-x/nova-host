@@ -71,7 +71,7 @@ namespace nova_perf {
   }  // namespace
 
   bool is_default(const profile_t &p) {
-    return p.fps_cap <= 0 && p.fsr <= 0 && !p.vkbasalt && !p.mangohud && p.bitrate_kbps <= 0 && p.power == power_e::follow;
+    return p.fps_cap <= 0 && p.fsr <= 0 && !p.vkbasalt && !p.mangohud && p.bitrate_kbps <= 0 && p.power == power_e::follow && p.gamepad.empty();
   }
 
   profile_t sanitize(profile_t p) {
@@ -79,6 +79,9 @@ namespace nova_perf {
     p.fsr = std::clamp(p.fsr, 0, MAX_FSR);
     p.vkbasalt_cas = std::clamp(p.vkbasalt_cas, 0, 100);
     p.bitrate_kbps = p.bitrate_kbps <= 0 ? 0 : std::clamp(p.bitrate_kbps, MIN_BITRATE_KBPS, MAX_BITRATE_KBPS);
+    if (p.gamepad == "auto"sv || !is_gamepad_choice(p.gamepad)) {
+      p.gamepad.clear();
+    }
     return p;
   }
 
@@ -105,6 +108,10 @@ namespace nova_perf {
       return power_e::balanced;
     }
     return std::nullopt;
+  }
+
+  bool is_gamepad_choice(std::string_view name) {
+    return name == "auto"sv || name == "xbox"sv || name == "ds5"sv || name == "ds4"sv || name == "switch"sv;
   }
 
   std::optional<bool> power_override(const profile_t &p) {
@@ -135,6 +142,7 @@ namespace nova_perf {
     p.mangohud = bool_or(node, "mangohud", false);
     p.bitrate_kbps = int_or(node, "bitrate_kbps", 0);
     p.power = parse_power(str(node, "power")).value_or(power_e::follow);
+    p.gamepad = str(node, "gamepad");
     return sanitize(p);
   }
 
@@ -147,6 +155,7 @@ namespace nova_perf {
       {"mangohud", p.mangohud},
       {"bitrate_kbps", p.bitrate_kbps},
       {"power", std::string {to_string(p.power)}},
+      {"gamepad", p.gamepad.empty() ? "auto"s : p.gamepad},
     };
   }
 
@@ -205,6 +214,9 @@ namespace nova_perf {
     if (p.power != power_e::follow) {
       out["power"] = std::string {to_string(p.power)};
     }
+    if (!p.gamepad.empty()) {
+      out["gamepad"] = p.gamepad;
+    }
     app[KEY] = std::move(out);
   }
 
@@ -234,6 +246,11 @@ namespace nova_perf {
           throw std::invalid_argument("power must be \"default\", \"performance\" or \"balanced\"");
         }
         current.power = *parsed;
+      } else if (key == "gamepad") {
+        if (!value.is_string() || !is_gamepad_choice(value.get<std::string>())) {
+          throw std::invalid_argument("gamepad must be \"auto\", \"xbox\", \"ds5\", \"ds4\" or \"switch\"");
+        }
+        current.gamepad = value.get<std::string>() == "auto"sv ? std::string {} : value.get<std::string>();
       } else {
         throw std::invalid_argument("unknown profile setting: " + key);
       }
@@ -392,6 +409,11 @@ namespace nova_perf {
       if (mango_cap || (p.mangohud && overlay_limit > 0)) {
         env.emplace_back("MANGOHUD_CONFIG", std::format("{},fps_limit={}", p.mangohud ? "read_cfg" : "no_display", overlay_limit));
       }
+    }
+    // A game set to a PlayStation pad wants the native DualSense/DualShock (glyphs, gyro, touchpad),
+    // not nova-proton-run's default of showing Sony pads to Windows games as XInput.
+    if (p.gamepad == "ds5"sv || p.gamepad == "ds4"sv) {
+      env.emplace_back("NOVA_PROTON_NATIVE_SONY", "1");
     }
     return env;
   }
