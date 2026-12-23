@@ -65,6 +65,11 @@ namespace net {
   /**
    * @brief Convert a Boost address family to Sunshine network enum value.
    */
+  bool is_shared_address(const std::string_view view) {
+    const auto addr = normalize_address(ip::make_address(view));
+    return addr.is_v4() && (addr.to_v4().to_uint() & 0xFFC00000U) == 0x64400000U;
+  }
+
   net_e from_address(const std::string_view &view) {
     auto addr = normalize_address(ip::make_address(view));
 

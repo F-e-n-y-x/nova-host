@@ -33,6 +33,10 @@ install(PROGRAMS "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/nova-vd-session"
 install(PROGRAMS "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/nova-install-update"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/nova-host/helpers")
 
+# Starts Nova and opens the web UI, for the app menu.
+install(PROGRAMS "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/nova-open"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/nova-host/helpers")
+
 # Opt-in polkit rule so /pcsleep can suspend without a password (see src/host_power.h).
 install(PROGRAMS "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/nova-allow-suspend"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/nova-host")
@@ -164,7 +168,11 @@ set(CPACK_FREEBSD_PACKAGE_ORIGIN "misc/${CPACK_PACKAGE_NAME}")
 set(CPACK_FREEBSD_PACKAGE_LICENSE "GPLv3")
 
 # Post install
-set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/postinst")
+set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
+        "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/postinst"
+        "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/conffiles")
+# Updates keep an admin's change to the autostart entry (deb: conffiles; rpm: %config below).
+list(APPEND CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION /etc /etc/xdg /etc/xdg/autostart)
 set(CPACK_RPM_POST_INSTALL_SCRIPT_FILE "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/postinst")
 
 # FreeBSD post install/deinstall scripts
@@ -196,7 +204,9 @@ if(IS_ABSOLUTE "${SUNSHINE_EXECUTABLE_PATH}")
 else()
     set(SUNSHINE_CAPS_FILE "${CMAKE_INSTALL_FULL_BINDIR}/${SUNSHINE_EXECUTABLE_PATH}")
 endif()
-set(CPACK_RPM_USER_FILELIST "%caps(cap_sys_admin,cap_sys_nice+p) ${SUNSHINE_CAPS_FILE}")
+set(CPACK_RPM_USER_FILELIST
+        "%caps(cap_sys_admin,cap_sys_nice+p) ${SUNSHINE_CAPS_FILE}"
+        "%config(noreplace) /etc/xdg/autostart/${PROJECT_FQDN}.desktop")
 
 # Dependencies
 set(CPACK_DEB_COMPONENT_INSTALL ON)

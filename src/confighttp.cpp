@@ -8,6 +8,7 @@
 
 // standard includes
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <filesystem>
@@ -913,20 +914,43 @@ namespace confighttp {
     response->write(SimpleWeb::StatusCode::redirection_temporary_redirect, headers);
   }
 
+  bool may_set_first_password(const std::string &address) {
+    // A PC without a screen can only be set up from another device. Its own address counts even when it is a public one.
+    if (host_info::is_own_address(address)) {
+      return true;
+    }
+    // 100.64.0.0/10 is Tailscale, but some internet providers put their customers in it too.
+    if (net::is_shared_address(address)) {
+      return host_info::has_tailscale();
+    }
+    return net::from_address(address) != net::WAN;
+  }
+
+  bool came_through_proxy(const SimpleWeb::CaseInsensitiveMultimap &headers) {
+    return std::ranges::any_of(std::array {"Forwarded", "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "Tailscale-User-Login"}, [&headers](const char *name) {
+      return headers.find(name) != headers.end();
+    });
+  }
+
+  namespace {
+    /**
+     * @brief Whether this request may create the first login. A tunnel or reverse proxy on this PC
+     *        makes a visitor from the internet look local, so proxied requests may not.
+     */
+    bool may_create_login(const req_https_t &request) {
+      return may_set_first_password(net::addr_to_normalized_string(request->remote_endpoint().address())) && !came_through_proxy(request->header);
+    }
+  }  // namespace
+
   /**
    * @brief Refuse (403) a request whose source address is outside origin_web_ui_allowed.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
    * @return True when the source may use the web UI.
    */
-  bool may_set_first_password(const std::string &address) {
-    // A PC without a screen can only be set up from another device. Its own address counts even when it is a public one.
-    return net::from_address(address) != net::WAN || host_info::is_own_address(address);
-  }
-
   bool origin_allowed(const resp_https_t &response, const req_https_t &request) {
     const auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
-    if (const auto ip_type = net::from_address(address); ip_type > http::origin_web_ui_allowed) {
+    if (const auto ip_type = net::from_address(address); ip_type > http::origin_web_ui_allowed && !host_info::is_own_address(address)) {
       BOOST_LOG(info) << "Web UI: ["sv << address << "] -- denied"sv;
       response->write(SimpleWeb::StatusCode::client_error_forbidden);
       return false;
@@ -2678,7 +2702,7 @@ namespace confighttp {
     }
 
     // Whoever sets the first password owns the host, so that never works from the internet.
-    if (config::sunshine.username.empty() && !may_set_first_password(net::addr_to_normalized_string(request->remote_endpoint().address()))) {
+    if (config::sunshine.username.empty() && !may_create_login(request)) {
       bad_request(response, request, std::format("Create the first login on the PC that runs Nova (https://localhost:{}) or on a device in the same network", net::map_port(PORT_HTTPS)));
       return;
     }
@@ -4446,7 +4470,7 @@ namespace confighttp {
     server.resource["^/welcome/?$"]["GET"] = [welcome = page_handler(false, true)](const resp_https_t &response, const req_https_t &request) {
       // Over the internet nobody can create the login: the page says so instead of showing a form that fails.
       if (config::sunshine.username.empty()) {
-        const bool here = may_set_first_password(net::addr_to_normalized_string(request->remote_endpoint().address()));
+        const bool here = may_create_login(request);
         const bool told = request->query_string == "elsewhere";
         if (here == told) {
           send_redirect(response, request, here ? "/welcome" : "/welcome?elsewhere");

@@ -66,13 +66,16 @@ namespace platf::x11_desktops {
       return ok;
     }
 
-    std::string own_xauthority() {
+    /**
+     * @brief The user's own cookie file. Read once: capture points XAUTHORITY elsewhere for moments.
+     */
+    const std::string own_xauthority = [] {
       if (const auto *file = std::getenv("XAUTHORITY"); file && *file) {
-        return file;
+        return std::string {file};
       }
       const auto *home = std::getenv("HOME");
       return home ? std::string {home} + "/.Xauthority" : std::string {};
-    }
+    }();
 
     connection_t open(const std::string &display, const std::string &xauthority) {
       connection_t none {nullptr, &xcb_disconnect};
@@ -81,19 +84,20 @@ namespace platf::x11_desktops {
         return none;
       }
 
-      std::ifstream file {xauthority.empty() ? own_xauthority() : xauthority, std::ios::binary};
+      std::ifstream file {xauthority.empty() ? own_xauthority : xauthority, std::ios::binary};
       const std::string contents {std::istreambuf_iterator<char> {file}, {}};
       char host[256] {};
       gethostname(host, sizeof(host) - 1);
       auto cookie = find_cookie(contents, *number, host);
       std::string name {COOKIE_NAME};
+      // Always given, also when empty: without it libxcb goes by the environment, see own_xauthority.
       xcb_auth_info_t auth {
-        .namelen = static_cast<int>(name.size()),
+        .namelen = cookie.empty() ? 0 : static_cast<int>(name.size()),
         .name = name.data(),
         .datalen = static_cast<int>(cookie.size()),
         .data = cookie.data(),
       };
-      connection_t connection {xcb_connect_to_display_with_auth_info(display.c_str(), cookie.empty() ? nullptr : &auth, nullptr), &xcb_disconnect};
+      connection_t connection {xcb_connect_to_display_with_auth_info(display.c_str(), &auth, nullptr), &xcb_disconnect};
       return connection && !xcb_connection_has_error(connection.get()) ? std::move(connection) : std::move(none);
     }
 

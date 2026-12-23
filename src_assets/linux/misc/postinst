@@ -7,15 +7,18 @@ modprobe uhid
 # Homebrew installs host integration files inside its Cellar. Copy them to
 # host directories that systemd-udevd and systemd-modules-load monitor.
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+homebrew=""
+case "$script_dir" in */Cellar/*|*/homebrew/*|*/.linuxbrew/*) homebrew=1 ;; esac
 for rule in 60-sunshine.rules 60-nova-host-vdd.rules 60-nova-host-input.rules 61-nova-host-vd-seat.rules 81-nova-host-wol.rules ; do
   packaged_udev_rule="$script_dir/../lib/udev/rules.d/$rule"
-  if [ -f "$packaged_udev_rule" ]; then
+  # A link (to /dev/null) is how an admin switches a rule off.
+  if [ -n "$homebrew" ] && [ -f "$packaged_udev_rule" ] && [ ! -L "/etc/udev/rules.d/$rule" ]; then
     echo "Installing udev rule $rule."
     install -Dm644 "$packaged_udev_rule" "/etc/udev/rules.d/$rule"
   fi
 done
 packaged_modules_file="$script_dir/../lib/modules-load.d/60-sunshine.conf"
-if [ -f "$packaged_modules_file" ]; then
+if [ -n "$homebrew" ] && [ -f "$packaged_modules_file" ]; then
   echo "Installing modules-load configuration."
   install -Dm644 "$packaged_modules_file" /etc/modules-load.d/60-sunshine.conf
 fi
@@ -31,7 +34,9 @@ fi
 path_to_setcap=$(which setcap 2>/dev/null)
 path_to_host=""
 for candidate in nova-host zenith sunshine ; do
-  if [ -x "$script_dir/$candidate" ] ; then
+  # Next to this script only in Homebrew's folder. RPM runs a copy from /var/tmp, where anyone can
+  # put a file with that name.
+  if [ -n "$homebrew" ] && [ -x "$script_dir/$candidate" ] ; then
     path_to_host=$(readlink -f "$script_dir/$candidate")
     break
   fi

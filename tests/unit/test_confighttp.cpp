@@ -29,6 +29,7 @@
 #include <src/config.h>
 #include <src/confighttp.h>
 #include <src/crypto.h>
+#include <src/host_info.h>
 #include <src/httpcommon.h>
 #include <src/login_guard.h>
 #include <src/network.h>
@@ -2259,7 +2260,10 @@ TEST(FirstPassword, OnlyThisNetworkMaySetIt) {
   EXPECT_TRUE(confighttp::may_set_first_password("::1"));
   EXPECT_TRUE(confighttp::may_set_first_password("192.168.1.20"));
   EXPECT_TRUE(confighttp::may_set_first_password("fe80::1"));
-  EXPECT_TRUE(confighttp::may_set_first_password("100.64.0.5"));
+  // Tailscale's range is also used by internet providers, so it only counts on a PC with Tailscale.
+  EXPECT_EQ(confighttp::may_set_first_password("100.64.0.5"), host_info::has_tailscale());
+  EXPECT_FALSE(confighttp::came_through_proxy({{"Host", "pc:47990"}}));
+  EXPECT_TRUE(confighttp::came_through_proxy({{"x-forwarded-for", "8.8.8.8"}}));
   EXPECT_FALSE(confighttp::may_set_first_password("8.8.8.8"));
   EXPECT_FALSE(confighttp::may_set_first_password("2606:4700::1111"));
 }

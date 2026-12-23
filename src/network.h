@@ -89,6 +89,13 @@ namespace net {
   net_e from_address(const std::string_view &view);
 
   /**
+   * @brief Whether an address is in 100.64.0.0/10: Tailscale, or an internet provider's shared range.
+   * @param view Address.
+   * @return True when it is.
+   */
+  bool is_shared_address(std::string_view view);
+
+  /**
    * @brief Create an ENet host with the requested address family.
    *
    * @param af Address family used for socket creation or binding.

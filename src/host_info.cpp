@@ -70,9 +70,10 @@ namespace host_info {
     const auto process_start = std::chrono::steady_clock::now();  ///< Approximate process start for `uptime_s`.
 
     /**
-     * @brief (interface, IPv4 address) of every interface that is up.
+     * @brief (interface, address) of every interface that is up.
+     * @param ipv6 Include IPv6 addresses.
      */
-    std::vector<std::pair<std::string, std::string>> interface_addresses() {
+    std::vector<std::pair<std::string, std::string>> interface_addresses([[maybe_unused]] const bool ipv6 = false) {
       std::vector<std::pair<std::string, std::string>> out;
 #ifndef _WIN32
       ifaddrs *list = nullptr;
@@ -80,7 +81,15 @@ namespace host_info {
         return out;
       }
       for (auto *it = list; it; it = it->ifa_next) {
-        if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET || !(it->ifa_flags & IFF_UP)) {
+        if (!it->ifa_addr || !(it->ifa_flags & IFF_UP)) {
+          continue;
+        }
+        if (ipv6 && it->ifa_addr->sa_family == AF_INET6) {
+          char text[INET6_ADDRSTRLEN] {};
+          inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6 *>(it->ifa_addr)->sin6_addr, text, sizeof(text));
+          out.emplace_back(it->ifa_name, text);
+        }
+        if (it->ifa_addr->sa_family != AF_INET) {
           continue;
         }
         char text[INET_ADDRSTRLEN] {};
@@ -844,8 +853,16 @@ namespace host_info {
   }
 
   bool is_own_address(const std::string &address) {
-    return std::ranges::any_of(interface_addresses(), [&address](const auto &entry) {
-      return entry.second == address;
+    // Without the zone: fe80::1%eth0 and fe80::1 are the same address here.
+    const auto plain = address.substr(0, address.find('%'));
+    return std::ranges::any_of(interface_addresses(true), [&plain](const auto &entry) {
+      return entry.second == plain;
+    });
+  }
+
+  bool has_tailscale() {
+    return std::ranges::any_of(interface_addresses(), [](const auto &entry) {
+      return entry.first.starts_with("tailscale");
     });
   }
 

@@ -72,6 +72,13 @@ namespace confighttp {
   bool may_set_first_password(const std::string &address);
 
   /**
+   * @brief Whether a request was passed on by a reverse proxy or tunnel, going by its headers.
+   * @param headers Request headers.
+   * @return True when a proxy header is present.
+   */
+  bool came_through_proxy(const SimpleWeb::CaseInsensitiveMultimap &headers);
+
+  /**
    * @brief Refuse (403) a request whose source address is outside origin_web_ui_allowed.
    * @param response The HTTP response object.
    * @param request The HTTP request object.

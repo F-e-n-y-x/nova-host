@@ -251,10 +251,17 @@ namespace host_info {
   /**
    * @brief Whether an address belongs to this PC.
    *
-   * @param address IPv4 address.
+   * @param address IPv4 or IPv6 address, without a zone.
    * @return True when one of its network interfaces has it.
    */
   bool is_own_address(const std::string &address);
+
+  /**
+   * @brief Whether a Tailscale interface is up on this PC.
+   *
+   * @return True when there is one.
+   */
+  bool has_tailscale();
 
   /**
    * @brief The checks as JSON, each with `ignored`: the owner chose not to be reminded of it.
