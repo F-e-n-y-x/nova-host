@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="sunshine.svg" alt="Nova icon" width="200"/>
+  <img src="docs/images/nova-hero.webp" alt="Nova's web page on the PC and its library in Nebula on a phone, both showing the same running game" width="100%"/>
   <h1 align="center">Nova</h1>
   <h4 align="center">Linux-first, self-hosted game stream host for Moonlight and Nebula.</h4>
   <a href="https://github.com/sponsors/F-e-n-y-x"><img src="https://img.shields.io/badge/Sponsor-GitHub-A855F7?style=flat-square&logo=githubsponsors&logoColor=white&labelColor=0A0A0B" alt="Sponsor on GitHub"></a>
@@ -16,10 +16,6 @@
 
 <br/>
 
-<div align="center">
-  <img src="docs/images/nova-fetch.svg" alt="Nova at a glance" width="760"/>
-</div>
-
 Nova streams your Linux PC's desktop and games to phones, tablets and TVs. It works with any
 Moonlight client, and pairs best with [Nebula](https://github.com/F-e-n-y-x/nebula), its companion
 Android app.
@@ -28,14 +24,15 @@ Android app.
 
 <table>
   <tr>
-    <td><img src="docs/images/screens/browser-picker.png" alt="Play in browser: game picker"/></td>
-    <td><img src="docs/images/screens/browser-stream-menu.png" alt="Play in browser: stream menu"/></td>
+    <td width="50%"><img src="docs/images/screens/library.webp" alt="Library: games with their covers, one running"/></td>
+    <td width="50%"><img src="docs/images/screens/overview-light.webp" alt="Overview in the light theme: live preview, network and latency of the stream"/></td>
   </tr>
   <tr>
-    <td><img src="docs/images/screens/login.png" alt="Sign-in page"/></td>
-    <td><img src="docs/images/screens/browser-stream.png" alt="Play in browser: streaming"/></td>
+    <td><img src="docs/images/screens/devices.webp" alt="What a paired device may do: keyboard, mouse, controllers, touch and more"/></td>
+    <td><img src="docs/images/screens/settings.webp" alt="Settings: the options most people change, with search"/></td>
   </tr>
 </table>
+<sub>The real web page with sample data. Game artwork belongs to its owners.</sub>
 
 **Displays**
 - 🪞 **Mirror** — your desktop resizes to the device's exact screen size and refresh, then
