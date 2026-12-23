@@ -13,6 +13,7 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <format>
 #include <limits>
 #include <set>
@@ -472,6 +473,41 @@ namespace rtsp_stream {
     std::shared_ptr<launch_session_t> session;  ///< Launch session claimed by this RTSP socket.
   };
 
+  void pending_launch_t::raise(std::shared_ptr<launch_session_t> launch, std::chrono::milliseconds timeout) {
+    std::lock_guard lock {mutex};
+    if (session) {
+      return;
+    }
+
+    session = std::move(launch);
+    timer.expires_after(timeout);
+    // Cancellation cannot recall a successful completion already queued for dispatch.
+    timer.async_wait([this, id = session->id](const boost::system::error_code &ec) {
+      if (ec) {
+        return;
+      }
+
+      if (const auto expired = clear(id)) {
+        BOOST_LOG(debug) << "Event timeout: "sv << expired->unique_id;
+      }
+    });
+  }
+
+  std::shared_ptr<launch_session_t> pending_launch_t::current() {
+    std::lock_guard lock {mutex};
+    return session;
+  }
+
+  std::shared_ptr<launch_session_t> pending_launch_t::clear(uint32_t id) {
+    std::lock_guard lock {mutex};
+    if (!session || session->id != id) {
+      return {};
+    }
+
+    timer.cancel();
+    return std::exchange(session, nullptr);
+  }
+
   /**
    * @brief RTSP listener that matches incoming clients to pending launch sessions.
    */
@@ -515,14 +551,7 @@ namespace rtsp_stream {
         return -1;
       }
 
-      next_socket = std::make_shared<socket_t>(io_context, [this](tcp::socket &sock, launch_session_t &session, msg_t &&msg) {
-        handle_msg(sock, session, std::move(msg));
-      });
-
-      acceptor.async_accept(next_socket->sock, [this](const auto &ec) {
-        handle_accept(ec);
-      });
-
+      accept_next();
       return 0;
     }
 
@@ -551,20 +580,28 @@ namespace rtsp_stream {
      * @param ec Error code returned by the asynchronous operation.
      */
     void handle_accept(const boost::system::error_code &ec) {
+      if (ec == asio::error::operation_aborted || io_context.stopped()) {
+        return;
+      }
       if (ec) {
-        BOOST_LOG(error) << "Couldn't accept incoming connections: "sv << ec.message();
-
-        // Stop server
-        clear();
+        // Keep the event loop alive without spinning on persistent errors or stopping active streams.
+        next_socket.reset();
+        BOOST_LOG(warning) << "RTSP accept failed ("sv << ec.message() << "), retrying in "sv << retry_delay.count() << " ms"sv;
+        retry_timer.expires_after(retry_delay);
+        retry_delay = std::min(retry_delay * 2, 2000ms);
+        retry_timer.async_wait([this](const boost::system::error_code &timer_error) {
+          if (!timer_error && !io_context.stopped()) {
+            accept_next();
+          }
+        });
         return;
       }
 
+      retry_delay = initial_retry_delay;
       auto socket = std::move(next_socket);
 
-      auto launch_session {launch_event.view(0s)};
-      if (launch_session) {
-        // Associate the current RTSP session with this socket and start reading
-        socket->session = launch_session;
+      socket->session = pending_launch.current();
+      if (socket->session) {
         socket->read();
       } else {
         // This can happen due to normal things like port scanning, so let's not make these visible by default
@@ -575,7 +612,13 @@ namespace rtsp_stream {
         socket->sock.close(ec);
       }
 
-      // Queue another asynchronous accept for the next incoming connection
+      accept_next();
+    }
+
+    /**
+     * @brief Arm the next RTSP accept with a fresh client socket.
+     */
+    void accept_next() {
       next_socket = std::make_shared<socket_t>(io_context, [this](tcp::socket &sock, launch_session_t &session, msg_t &&msg) {
         handle_msg(sock, session, std::move(msg));
       });
@@ -605,46 +648,23 @@ namespace rtsp_stream {
       // one. A device that asks again has given up on its pending session (Nebula's live resolution
       // switch abandons an attempt that timed out and reconnects), and its RTSP handshake uses the
       // new keys, so keeping the old session fails that handshake with a bad message tag.
-      if (auto pending = launch_event.view(0s)) {
+      if (const auto pending = pending_launch.current()) {
         if (!replaces_pending_launch(*pending, *launch_session)) {
           return;
         }
         BOOST_LOG(info) << "RTSP: the same device asked again; replacing its pending launch session"sv;
-        raised_timer.cancel();
-        launch_event.pop(0s);
+        pending_launch.clear(pending->id);
       }
 
-      // Raise the new launch session to prepare for the RTSP handshake
-      launch_event.raise(std::move(launch_session));
-
-      // Arm the timer to expire this launch session if the client times out
-      raised_timer.expires_after(config::stream.ping_timeout);
-      raised_timer.async_wait([this](const boost::system::error_code &ec) {
-        if (!ec) {
-          auto discarded = launch_event.pop(0s);
-          if (discarded) {
-            BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
-          }
-        }
-      });
+      pending_launch.raise(std::move(launch_session), config::stream.ping_timeout);
     }
 
     /**
-     * @brief Clear state for the oldest launch session.
+     * @brief Release a pending handshake when its control connection arrives.
      * @param launch_session_id The ID of the session to clear.
      */
     void session_clear(uint32_t launch_session_id) {
-      // We currently only support a single pending RTSP session,
-      // so the ID should always match the one for that session.
-      auto launch_session = launch_event.view(0s);
-      if (launch_session) {
-        if (launch_session->id != launch_session_id) {
-          BOOST_LOG(error) << "Attempted to clear unexpected session: "sv << launch_session_id << " vs "sv << launch_session->id;
-        } else {
-          raised_timer.cancel();
-          launch_event.pop();
-        }
-      }
+      pending_launch.clear(launch_session_id);
     }
 
     /**
@@ -655,8 +675,6 @@ namespace rtsp_stream {
       auto lg = _session_slots.lock();
       return (int) _session_slots->size();
     }
-
-    safe::event_t<std::shared_ptr<launch_session_t>> launch_event;  ///< Launch event.
 
     /**
      * @brief Clear launch sessions.
@@ -828,27 +846,56 @@ namespace rtsp_stream {
     }
 
     /**
-     * @brief Stop the RTSP server.
+     * @brief Wake the RTSP handler so it can release the listener on its own thread.
      */
     void stop() {
-      acceptor.close();
       io_context.stop();
+    }
+
+    /**
+     * @brief Close the listener on the handler thread to avoid racing a retry.
+     */
+    void close() {
+      retry_timer.cancel();
+      acceptor.close();
       clear();
     }
 
   private:
+#ifdef SUNSHINE_TESTS
+    friend void test_accept_error(const boost::system::error_code &, void (*)(asio::io_context &, tcp::endpoint));
+#endif
     std::unordered_map<std::string_view, cmd_func_t> _map_cmd_cb;
 
     sync_util::sync_t<std::set<std::shared_ptr<stream::session_t>>> _session_slots;
 
     boost::asio::io_context io_context;
     tcp::acceptor acceptor {io_context};
-    boost::asio::steady_timer raised_timer {io_context};
+    static constexpr auto initial_retry_delay = 100ms;  ///< First retry after an accept error.
+    std::chrono::milliseconds retry_delay {initial_retry_delay};  ///< Backoff reset by a successful accept.
+    asio::steady_timer retry_timer {io_context};  ///< Independent of the launch timeout.
+    pending_launch_t pending_launch {io_context};
 
     std::shared_ptr<socket_t> next_socket;
   };
 
   rtsp_server_t server {};  ///< Singleton RTSP server used by GameStream launch sessions.
+
+#ifdef SUNSHINE_TESTS
+  /**
+   * @brief Inject a failed accept on a loopback listener without touching the global server.
+   * @param ec Error to deliver instead of the initial accept completion.
+   * @param probe Check the resulting listener using its event loop and endpoint.
+   */
+  void test_accept_error(const boost::system::error_code &ec, void (*probe)(asio::io_context &, tcp::endpoint)) {
+    rtsp_server_t listener;
+    listener.acceptor.open(tcp::v4());
+    listener.acceptor.bind({asio::ip::address_v4::loopback(), 0});
+    listener.acceptor.listen();
+    listener.handle_accept(ec);
+    probe(listener.io_context, listener.acceptor.local_endpoint());
+  }
+#endif
 
   /**
    * @brief Queue a launch session until the RTSP client connects.
@@ -1569,7 +1616,7 @@ namespace rtsp_stream {
         }
       }
 
-      server.clear();
+      server.close();
     }};
 
     // Wait for shutdown

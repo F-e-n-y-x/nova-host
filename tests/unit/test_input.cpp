@@ -9,11 +9,14 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 // moonlight-common-c includes
@@ -84,6 +87,8 @@ namespace {
      * @brief Destroy retained test sessions and restore configuration.
      */
     void TearDown() override {
+      input::testing::set_input_packet_hook({});
+      input::testing::set_input_task_sink({});
       input::terminate_gamepads();
       input::testing::set_platform_input({});
       context_ = nullptr;
@@ -249,6 +254,113 @@ TEST_F(InputGamepadSessionTest, RejectsMalformedBatchablePacketsAtQueueIngress) 
     input::passthrough(stream_input, std::move(oversized_declared_size));
     EXPECT_EQ(input::testing::queued_input_packet_count(stream_input), valid_packet_count) << "magic=" << magic;
   }
+}
+
+TEST_F(InputGamepadSessionTest, SerializesArrivalAndStatePacketsForOneController) {
+  ASSERT_FALSE(task_pool.running());
+  config::input.gamepad = "auto";
+
+  auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "simultaneous-controller-packets");
+  ASSERT_NE(stream_input, nullptr);
+  std::vector<std::shared_ptr<input::input_t>> scheduled;
+  input::testing::set_input_task_sink([&](std::shared_ptr<input::input_t> input) {
+    scheduled.push_back(std::move(input));
+  });
+
+  SS_CONTROLLER_ARRIVAL_PACKET arrival {};
+  arrival.header.size = util::endian::big<std::uint32_t>(sizeof(arrival) - sizeof(arrival.header.size));
+  arrival.header.magic = util::endian::little(SS_CONTROLLER_ARRIVAL_MAGIC);
+  arrival.controllerNumber = 0;
+  arrival.type = LI_CTYPE_NINTENDO;
+
+  NV_MULTI_CONTROLLER_PACKET state {};
+  state.header.size = util::endian::big<std::uint32_t>(sizeof(state) - sizeof(state.header.size));
+  state.header.magic = util::endian::little(MULTI_CONTROLLER_MAGIC_GEN5);
+  state.controllerNumber = 0;
+  state.activeGamepadMask = 1;
+  state.buttonFlags = util::endian::little(static_cast<std::int16_t>(A_FLAG));  // Nova creates the pad on its first real input
+
+  std::vector<std::uint8_t> arrival_bytes(sizeof(arrival));
+  std::memcpy(arrival_bytes.data(), &arrival, sizeof(arrival));
+  input::passthrough(stream_input, std::move(arrival_bytes));
+  ASSERT_EQ(scheduled.size(), 1);
+  EXPECT_EQ(scheduled.front(), stream_input);
+
+  std::promise<void> arrival_started;
+  std::promise<void> release_arrival;
+  const auto release_signal = release_arrival.get_future().share();
+  input::testing::set_input_packet_hook([&](std::uint32_t magic) {
+    if (magic == SS_CONTROLLER_ARRIVAL_MAGIC) {
+      arrival_started.set_value();
+      release_signal.wait();
+    }
+  });
+
+  std::jthread worker {input::testing::process_queued_messages, stream_input};
+  const auto arrival_status = arrival_started.get_future().wait_for(std::chrono::seconds {5});
+  if (arrival_status != std::future_status::ready) {
+    release_arrival.set_value();
+    worker.join();
+    FAIL() << "Controller arrival packet did not reach the dispatch hook";
+  }
+
+  std::vector<std::uint8_t> state_bytes(sizeof(state));
+  std::memcpy(state_bytes.data(), &state, sizeof(state));
+  input::passthrough(stream_input, std::move(state_bytes));
+  EXPECT_EQ(scheduled.size(), 1);
+  EXPECT_EQ(input::testing::queued_input_packet_count(stream_input), 1);
+
+  auto other_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "independent-input-stream");
+  if (!other_input) {
+    release_arrival.set_value();
+    worker.join();
+    FAIL() << "Could not create independent input stream";
+  }
+  input::passthrough(other_input, make_input_packet(0x12345678, sizeof(std::uint32_t), sizeof(NV_INPUT_HEADER)));
+  EXPECT_EQ(scheduled.size(), 2);
+  if (scheduled.size() == 2) {
+    EXPECT_EQ(scheduled.back(), other_input);
+  }
+  const auto active_before_gamepad = runtime().active_device_count();
+  release_arrival.set_value();
+  worker.join();
+  input::testing::set_input_packet_hook({});
+  input::testing::process_queued_messages(other_input);
+
+  EXPECT_EQ(input::testing::queued_input_packet_count(stream_input), 0);
+  EXPECT_EQ(input::testing::queued_input_packet_count(other_input), 0);
+  EXPECT_EQ(runtime().active_device_count(), active_before_gamepad + 1);
+  const auto gamepad_id = input::testing::gamepad_id(stream_input, 0);
+  ASSERT_GE(gamepad_id, 0);
+  const auto *adapter = platf::virtualhid::gamepad_adapter_for_testing(context(), gamepad_id);
+  ASSERT_NE(adapter, nullptr);
+  ASSERT_NE(adapter->gamepad(), nullptr);
+  EXPECT_EQ(adapter->gamepad()->profile().gamepad_kind, lvh::GamepadProfileKind::switch_pro);
+}
+
+TEST_F(InputGamepadSessionTest, YieldsAfterBoundedPacketBatch) {
+  ASSERT_FALSE(task_pool.running());
+  auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "bounded-input-batch");
+  ASSERT_NE(stream_input, nullptr);
+
+  std::vector<std::shared_ptr<input::input_t>> scheduled;
+  input::testing::set_input_task_sink([&](std::shared_ptr<input::input_t> input) {
+    scheduled.push_back(std::move(input));
+  });
+
+  constexpr std::uint32_t unknown_magic = 0x12345678;
+  constexpr std::size_t packet_count = 33;
+  for (std::size_t n = 0; n < packet_count; ++n) {
+    input::passthrough(stream_input, make_input_packet(unknown_magic, sizeof(std::uint32_t), sizeof(NV_INPUT_HEADER)));
+  }
+  ASSERT_EQ(scheduled.size(), 1);
+
+  input::testing::process_queued_messages(scheduled.front());
+  EXPECT_EQ(input::testing::queued_input_packet_count(stream_input), 1);
+  ASSERT_EQ(scheduled.size(), 2);
+  input::testing::process_queued_messages(scheduled.back());
+  EXPECT_EQ(input::testing::queued_input_packet_count(stream_input), 0);
+  EXPECT_EQ(scheduled.size(), 2);
 }
 
 TEST_F(InputGamepadSessionTest, ReusesGamepadsAcrossPauseAndDestroysThemOnTermination) {
@@ -484,6 +596,81 @@ TEST_F(InputGamepadSessionTest, OldSessionOfAReconnectedDeviceDoesNotResetTheNew
   EXPECT_TRUE(input::testing::owns_input(second, new_mail));
 }
 
+TEST_F(InputGamepadSessionTest, ReplaysMotionAndRumbleAfterResumedControllerArrival) {
+  config::input.gamepad = "ds5";
+  const std::string session_id = "late-controller-arrival";
+  const auto capabilities = static_cast<std::uint16_t>(LI_CCAP_ACCEL | LI_CCAP_GYRO | LI_CCAP_RUMBLE);
+  auto first_mail = std::make_shared<safe::mail_raw_t>();
+  auto stream_input = input::alloc(first_mail, session_id);
+  const auto id = input::testing::alloc_gamepad(stream_input, 0, {LI_CTYPE_PS, capabilities, 0});
+  ASSERT_GE(id, 0);
+  auto *adapter = platf::virtualhid::gamepad_adapter_for_testing(context(), id);
+  ASSERT_NE(adapter, nullptr);
+  const auto device_count = runtime().active_device_count();
+  auto old_queue = first_mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
+  while (old_queue->pop(std::chrono::milliseconds {0})) {
+    // Discard initial motion requests before simulating a reconnect.
+  }
+
+  for (int reconnect = 0; reconnect < 3; ++reconnect) {
+    auto resumed_mail = std::make_shared<safe::mail_raw_t>();
+    auto resumed = input::alloc(resumed_mail, session_id);
+    ASSERT_EQ(resumed, stream_input);
+    auto feedback = resumed_mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
+    // Model the client discarding requests received before controller assignment.
+    ASSERT_TRUE(feedback->pop(std::chrono::milliseconds {0}));
+    ASSERT_TRUE(feedback->pop(std::chrono::milliseconds {0}));
+    ASSERT_FALSE(feedback->pop(std::chrono::milliseconds {0}));
+    lvh::GamepadOutput output;
+    output.kind = lvh::GamepadOutputKind::rumble;
+    output.low_frequency_rumble = 1234;
+    output.high_frequency_rumble = 5678;
+    ASSERT_TRUE(adapter->dispatch_output(output).ok());
+    ASSERT_TRUE(feedback->pop(std::chrono::milliseconds {0}));
+
+    SS_CONTROLLER_ARRIVAL_PACKET arrival {};
+    arrival.header.size = util::endian::big<std::uint32_t>(sizeof(arrival) - sizeof(arrival.header.size));
+    arrival.header.magic = util::endian::little(SS_CONTROLLER_ARRIVAL_MAGIC);
+    arrival.controllerNumber = 0;
+    arrival.type = LI_CTYPE_PS;
+    arrival.capabilities = util::endian::little(capabilities);
+    std::vector<std::uint8_t> bytes(sizeof(arrival));
+    std::memcpy(bytes.data(), &arrival, sizeof(arrival));
+    input::passthrough(resumed, std::move(bytes));
+    input::testing::process_queued_messages(resumed);
+
+    for (const auto motion_type : {LI_MOTION_TYPE_ACCEL, LI_MOTION_TYPE_GYRO}) {
+      const auto request = feedback->pop(std::chrono::milliseconds {0});
+      ASSERT_TRUE(request);
+      EXPECT_EQ(request->type, platf::gamepad_feedback_e::set_motion_event_state);
+      EXPECT_EQ(request->id, 0);
+      EXPECT_EQ(request->data.motion_event_state.motion_type, motion_type);
+      EXPECT_EQ(request->data.motion_event_state.report_rate, 100);
+    }
+    // Identical feedback sent before client readiness must not suppress this rumble.
+    ASSERT_TRUE(adapter->dispatch_output(output).ok());
+    const auto rumble = feedback->pop(std::chrono::milliseconds {0});
+    ASSERT_TRUE(rumble);
+    EXPECT_EQ(rumble->type, platf::gamepad_feedback_e::rumble);
+    EXPECT_EQ(rumble->data.rumble.lowfreq, 1234);
+    EXPECT_EQ(rumble->data.rumble.highfreq, 5678);
+    EXPECT_FALSE(old_queue->pop(std::chrono::milliseconds {0}));
+    EXPECT_EQ(input::testing::gamepad_id(resumed, 0), id);
+    EXPECT_EQ(platf::virtualhid::gamepad_adapter_for_testing(context(), id), adapter);
+    EXPECT_EQ(runtime().active_device_count(), device_count);
+    old_queue = std::move(feedback);
+  }
+}
+
+TEST_F(InputGamepadSessionTest, ReportsMissingRetainedBackendOnArrival) {
+  auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "missing-retained-backend");
+  const platf::gamepad_arrival_t metadata {LI_CTYPE_XBOX, 0, 0};
+  const auto id = input::testing::alloc_gamepad(stream_input, 0, metadata);
+  ASSERT_GE(id, 0);
+  platf::virtualhid::free_gamepad(context(), id);
+  EXPECT_EQ(input::testing::alloc_gamepad(stream_input, 0, metadata), -1);
+}
+
 TEST_F(InputGamepadSessionTest, RefreshesSharedVirtualInputAfterLicenseStateChanges) {
   ASSERT_NE(context().keyboard, nullptr);
   ASSERT_NE(context().mouse, nullptr);
@@ -498,4 +685,39 @@ TEST_F(InputGamepadSessionTest, RefreshesSharedVirtualInputAfterLicenseStateChan
   EXPECT_NE(context().keyboard->device_id(), original_keyboard_id);
   EXPECT_NE(context().mouse->device_id(), original_mouse_id);
   EXPECT_EQ(runtime().active_device_count(), active_devices);
+}
+
+/**
+ * @brief Verify the disconnect reset releases every held mouse button, including X2.
+ */
+TEST_F(InputGamepadSessionTest, ReleasesEveryHeldMouseButtonOnDisconnect) {
+  auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "held-mouse-buttons");
+  ASSERT_NE(stream_input, nullptr);
+  ASSERT_NE(context().mouse, nullptr);
+
+  const std::array<std::pair<std::uint8_t, lvh::MouseButton>, 5> buttons {{
+    {BUTTON_LEFT, lvh::MouseButton::left},
+    {BUTTON_MIDDLE, lvh::MouseButton::middle},
+    {BUTTON_RIGHT, lvh::MouseButton::right},
+    {BUTTON_X1, lvh::MouseButton::side},
+    {BUTTON_X2, lvh::MouseButton::extra},
+  }};
+
+  for (const auto &[button, expected] : buttons) {
+    SCOPED_TRACE(button);
+    input::testing::send_mouse_button_packet(stream_input, button, false);
+    auto event = context().mouse->last_submitted_event();
+    ASSERT_EQ(event.kind, lvh::MouseEventKind::button);
+    EXPECT_EQ(event.button, expected);
+    EXPECT_TRUE(event.pressed);
+
+    // A disconnect must release the button even though the client never sent the release.
+    const auto submitted_before_release = context().mouse->submit_count();
+    input::testing::release_held_mouse_buttons();
+    EXPECT_EQ(context().mouse->submit_count(), submitted_before_release + 1);
+    event = context().mouse->last_submitted_event();
+    ASSERT_EQ(event.kind, lvh::MouseEventKind::button);
+    EXPECT_EQ(event.button, expected);
+    EXPECT_FALSE(event.pressed);
+  }
 }

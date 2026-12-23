@@ -156,6 +156,26 @@ namespace input {
     int gamepad_id(const std::shared_ptr<input_t> &input, std::uint8_t client_index);
 
     /**
+     * @brief Install a callback called just before dispatching a queued input packet in a test.
+     * @param hook Callback receiving the packet magic, or empty to remove it.
+     */
+    void set_input_packet_hook(std::function<void(std::uint32_t)> hook);
+
+    /**
+     * @brief Redirect input task scheduling to a test callback.
+     *
+     * @param sink Callback receiving the stream whose packet task was queued, or empty to restore the worker pool.
+     */
+    void set_input_task_sink(std::function<void(std::shared_ptr<input_t>)> sink);
+
+    /**
+     * @brief Process queued input packets on the calling thread in a test.
+     *
+     * @param input Retained stream input state.
+     */
+    void process_queued_messages(std::shared_ptr<input_t> input);
+
+    /**
      * @brief Keyboard event Sunshine emitted toward the platform backend.
      */
     struct keyboard_event_t {
@@ -260,6 +280,20 @@ namespace input {
      * @brief Release every key Sunshine tracks as pressed, as a disconnect does.
      */
     void release_held_keys();
+
+    /**
+     * @brief Process one client mouse button packet on the calling thread.
+     *
+     * @param input Retained input state.
+     * @param button Moonlight mouse button identifier, from BUTTON_LEFT through BUTTON_X2.
+     * @param release Whether the packet releases the button.
+     */
+    void send_mouse_button_packet(std::shared_ptr<input_t> &input, std::uint8_t button, bool release);
+
+    /**
+     * @brief Release every mouse button Sunshine tracks as pressed, as a disconnect does.
+     */
+    void release_held_mouse_buttons();
 
     /**
      * @brief Reset the stream's input state on the calling thread, as a disconnect does.

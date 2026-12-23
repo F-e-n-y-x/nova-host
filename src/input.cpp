@@ -174,7 +174,8 @@ namespace input {
 
   static task_pool_util::TaskPool::task_id_t key_press_repeat_id {};
   static std::unordered_map<key_press_id_t, bool> key_press {};
-  static std::array<std::uint8_t, 5> mouse_press {};
+  // Indexed by the Moonlight button ID (BUTTON_LEFT = 1 through BUTTON_X2 = 5); slot 0 is unused.
+  static std::array<std::uint8_t, BUTTON_X2 + 1> mouse_press {};
 
   static platf::input_t platf_input;
 #ifdef SUNSHINE_TESTS
@@ -185,6 +186,26 @@ namespace input {
    */
   std::function<void(const testing::keyboard_event_t &)> &keyboard_sink() {
     static std::function<void(const testing::keyboard_event_t &)> sink;
+    return sink;
+  }
+
+  /**
+   * @brief Return the optional callback for observing queued packet dispatch in tests.
+   *
+   * @return Mutable test callback.
+   */
+  std::function<void(std::uint32_t)> &input_packet_hook() {
+    static std::function<void(std::uint32_t)> hook;
+    return hook;
+  }
+
+  /**
+   * @brief Return the optional callback for observing input task scheduling in tests.
+   *
+   * @return Mutable test callback.
+   */
+  std::function<void(std::shared_ptr<input_t>)> &input_task_sink() {
+    static std::function<void(std::shared_ptr<input_t>)> sink;
     return sink;
   }
 #endif
@@ -333,6 +354,7 @@ namespace input {
 
     std::list<std::vector<uint8_t>> input_queue;  ///< Validated input packets waiting for processing.
     std::mutex input_queue_lock;  ///< Input queue lock.
+    bool input_task_scheduled {};  ///< Whether one worker task owns packet dispatch for this stream; guarded by input_queue_lock.
 
     thread_pool_util::ThreadPool::task_id_t mouse_left_button_timeout;  ///< Mouse left button timeout.
 
@@ -1484,7 +1506,7 @@ namespace input {
   }
 
   /**
-   * @brief Allocate a virtual gamepad for a client-relative controller slot.
+   * @brief Allocate a virtual gamepad or refresh feedback after a retained controller arrives.
    *
    * @param input Stream input state.
    * @param client_index Client-relative controller index.
@@ -1504,9 +1526,13 @@ namespace input {
         // The same controller number as on the previous connection: reuse its pad.
         gamepad.stale = false;
         mark_gamepad_used(input);
-        return gamepad.id;
       }
-      BOOST_LOG(warning) << "ControllerNumber already allocated ["sv << client_index << ']';
+      // Requests for motion (gyro) sent on resume can reach the client before it announced this
+      // controller, and are lost then. Send them again now that it has.
+      if (platf::rebind_gamepad(platf_input, {gamepad.id, static_cast<std::uint8_t>(client_index)}, input->feedback_queue) != 0) {
+        BOOST_LOG(warning) << "Failed to rebind retained controller ["sv << client_index << ']';
+        return -1;
+      }
       return gamepad.id;
     }
 
@@ -2310,10 +2336,34 @@ namespace input {
   }
 
   /**
-   * @brief Called on a thread pool thread to process an input message.
-   * @param input The input context pointer.
+   * @brief Process a bounded batch of queued packets for one stream.
+   *
+   * @param input Retained stream input state.
    */
-  void passthrough_next_message(std::shared_ptr<input_t> input) {
+  void passthrough_queued_messages(std::shared_ptr<input_t> input);
+
+  /**
+   * @brief Queue one packet-processing task for a stream.
+   *
+   * @param input Retained stream input state.
+   */
+  void schedule_input_packet_task(const std::shared_ptr<input_t> &input) {
+#ifdef SUNSHINE_TESTS
+    if (const auto &sink = input_task_sink(); sink) {
+      sink(input);
+      return;
+    }
+#endif
+    task_pool.push(passthrough_queued_messages, input);
+  }
+
+  /**
+   * @brief Process one queued input packet for a stream.
+   *
+   * @param input Retained stream input state.
+   * @return True if a packet was processed, or false when the stream queue is empty.
+   */
+  bool passthrough_next_message(std::shared_ptr<input_t> &input) {
     // 'entry' backs the 'payload' pointer, so they must remain in scope together
     std::vector<uint8_t> entry;
     PNV_INPUT_HEADER payload;
@@ -2326,7 +2376,8 @@ namespace input {
 
       // If all entries have already been processed, nothing to do
       if (input->input_queue.empty()) {
-        return;
+        input->input_task_scheduled = false;
+        return false;
       }
 
       // Pop off the first entry, which we will send
@@ -2356,6 +2407,12 @@ namespace input {
 
     // Print the final input packet
     input::print((void *) payload);
+
+#ifdef SUNSHINE_TESTS
+    if (const auto &hook = input_packet_hook(); hook) {
+      hook(util::endian::little(payload->magic));
+    }
+#endif
 
     // Send the batched input to the OS
     switch (util::endian::little(payload->magic)) {
@@ -2403,6 +2460,31 @@ namespace input {
       case SS_CONTROLLER_BATTERY_MAGIC:
         passthrough(input, (PSS_CONTROLLER_BATTERY_PACKET) payload);
         break;
+    }
+    return true;
+  }
+
+  void passthrough_queued_messages(std::shared_ptr<input_t> input) {
+    // Bound each turn so other task-pool work can run during sustained input.
+    constexpr std::size_t packets_per_task = 32;
+    for (std::size_t processed = 0; processed < packets_per_task; ++processed) {
+      if (!passthrough_next_message(input)) {
+        return;
+      }
+    }
+
+    // Keep ownership until the next task is queued. New packets arriving meanwhile
+    // see input_task_scheduled and do not create a competing worker.
+    bool has_more;
+    {
+      std::lock_guard lock {input->input_queue_lock};
+      has_more = !input->input_queue.empty();
+      if (!has_more) {
+        input->input_task_scheduled = false;
+      }
+    }
+    if (has_more) {
+      schedule_input_packet_task(input);
     }
   }
 
@@ -2466,11 +2548,18 @@ namespace input {
       return;
     }
 
+    bool schedule_task = false;
     {
-      std::lock_guard<std::mutex> lg(input->input_queue_lock);
+      std::lock_guard lock {input->input_queue_lock};
       input->input_queue.push_back(std::move(input_data));
+      if (!input->input_task_scheduled) {
+        input->input_task_scheduled = true;
+        schedule_task = true;
+      }
     }
-    task_pool.push(passthrough_next_message, input);
+    if (schedule_task) {
+      schedule_input_packet_task(input);
+    }
   }
 
   /**
@@ -2718,6 +2807,18 @@ namespace input {
       return input->gamepads[client_index].id;
     }
 
+    void set_input_packet_hook(std::function<void(std::uint32_t)> hook) {
+      input_packet_hook() = std::move(hook);
+    }
+
+    void set_input_task_sink(std::function<void(std::shared_ptr<input_t>)> sink) {
+      input_task_sink() = std::move(sink);
+    }
+
+    void process_queued_messages(std::shared_ptr<input_t> input) {
+      ::input::passthrough_queued_messages(std::move(input));
+    }
+
     void set_keyboard_sink(std::function<void(const keyboard_event_t &)> sink) {
       keyboard_sink() = std::move(sink);
     }
@@ -2806,6 +2907,19 @@ namespace input {
 
     void disconnect(const std::shared_ptr<input_t> &input) {
       reset_input_state(input);
+    }
+
+    void send_mouse_button_packet(std::shared_ptr<input_t> &input, std::uint8_t button, bool release) {
+      NV_MOUSE_BUTTON_PACKET packet {};
+      packet.header.size = util::endian::big<std::uint32_t>(sizeof(packet) - sizeof(packet.header.size));
+      packet.header.magic = util::endian::little<std::uint32_t>(release ? MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5 : MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5);
+      packet.button = button;
+
+      ::input::passthrough(input, &packet);
+    }
+
+    void release_held_mouse_buttons() {
+      reset_mouse_buttons();
     }
 
     bool is_valid_input_packet(std::span<const std::uint8_t> packet) {

@@ -4,6 +4,8 @@
  */
 
 // standard includes
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <fstream>
 #include <future>
@@ -421,7 +423,13 @@ namespace stream {
     //   broadcast_ctx_t refers to control_server_t
     // Therefore, iterate is implemented further down the source file
     /**
-     * @brief Visit each active control server session.
+     * @brief Service the control socket once and dispatch the resulting ENet event to its session.
+     *
+     * Every event refreshes the session's inbound inactivity deadline (`pingTimeout`). A connect event also
+     * configures the peer's ENet retry timeout, which is separate from that deadline. ENet's defaults are floors:
+     * the minimum is the larger of ENet's default minimum (5 s) and `ping_timeout`, so a short outage does not drop
+     * the client, and the maximum is the larger of ENet's default maximum (30 s) and `ping_timeout`. A
+     * `ping_timeout` below the defaults therefore never ends an active session earlier than ENet would.
      *
      * @param timeout Maximum time to wait for the operation.
      */
@@ -917,7 +925,19 @@ namespace stream {
           }
           break;
         case ENET_EVENT_TYPE_CONNECT:
-          BOOST_LOG(info) << "CLIENT CONNECTED"sv;
+          {
+            BOOST_LOG(info) << "CLIENT CONNECTED"sv;
+            // Without this the peer keeps ENet's default timeout (5 s minimum), so a short network outage
+            // drops the client even though the session itself tolerates ping_timeout. Extend ENet's retry
+            // window when the session's inactivity timeout needs more time; never shorten ENet's defaults.
+            const auto ping_timeout = static_cast<enet_uint32>(config::stream.ping_timeout.count());
+            enet_peer_timeout(
+              event.peer,
+              0,
+              std::max<enet_uint32>(ENET_PEER_TIMEOUT_MINIMUM, ping_timeout),
+              std::max<enet_uint32>(ENET_PEER_TIMEOUT_MAXIMUM, ping_timeout)
+            );
+          }
           break;
         case ENET_EVENT_TYPE_DISCONNECT:
           BOOST_LOG(info) << "CLIENT DISCONNECTED"sv;
@@ -1862,7 +1882,8 @@ namespace stream {
 
     auto &io = ctx.io_context;
 
-    udp::endpoint peer;
+    // Pending audio and video receives must not write into the same endpoint.
+    std::array<udp::endpoint, 2> peers;
 
     std::array<char, 2048> buf[2];
     std::function<void(const boost::system::error_code, size_t)> recv_func[2];
@@ -1895,7 +1916,8 @@ namespace stream {
 
     auto recv_func_init = [&](udp::socket &sock, int buf_elem, std::map<av_session_id_t, message_queue_t> &peer_to_session) {
       recv_func[buf_elem] = [&, buf_elem](const boost::system::error_code &ec, size_t bytes) {
-        auto fg = util::fail_guard([&]() {
+        auto &peer = peers[buf_elem];
+        auto fg = util::fail_guard([&, buf_elem]() {
           sock.async_receive_from(asio::buffer(buf[buf_elem]), peer, 0, recv_func[buf_elem]);
         });
 
@@ -1969,8 +1991,8 @@ namespace stream {
       mic::handle_packet(mic_buf.data(), bytes);
     };
 
-    video_sock.async_receive_from(asio::buffer(buf[0]), peer, 0, recv_func[0]);
-    audio_sock.async_receive_from(asio::buffer(buf[1]), peer, 0, recv_func[1]);
+    video_sock.async_receive_from(asio::buffer(buf[0]), peers[0], 0, recv_func[0]);
+    audio_sock.async_receive_from(asio::buffer(buf[1]), peers[1], 0, recv_func[1]);
     if (ctx.mic_sock.is_open()) {
       ctx.mic_sock.async_receive_from(asio::buffer(mic_buf), mic_peer, 0, mic_recv_func);
     }
@@ -1979,6 +2001,115 @@ namespace stream {
       io.run();
     }
   }
+
+#ifdef SUNSHINE_TESTS
+  /**
+   * @brief Exercise production ping routing with concurrent loopback audio and video receives.
+   * @param session_id_pings Use session-ID pings instead of legacy address-based pings.
+   * @return True when every ping retains its sending channel's endpoint and payload.
+   */
+  bool test_receive_ping_endpoints(bool session_id_pings) {
+    broadcast_ctx_t ctx;
+    const auto loopback = asio::ip::address_v4::loopback();
+    ctx.video_sock.open(udp::v4());
+    ctx.audio_sock.open(udp::v4());
+    ctx.video_sock.bind(udp::endpoint {loopback, 0});
+    ctx.audio_sock.bind(udp::endpoint {loopback, 0});
+    ctx.message_queue_queue = std::make_shared<message_queue_queue_t::element_type>(4);
+
+    udp::socket video_sender {ctx.io_context, udp::endpoint {loopback, 0}};
+    udp::socket audio_sender {ctx.io_context, udp::endpoint {loopback, 0}};
+    const std::array expected {video_sender.local_endpoint(), audio_sender.local_endpoint()};
+    const std::string token {"abcdefghijklmnop"};
+    const auto packet = session_id_pings ? token + std::string(4, '\0') : "PING"s;
+    std::array<message_queue_t, 2> queues;
+    for (std::size_t channel = 0; channel < queues.size(); ++channel) {
+      queues[channel] = std::make_shared<message_queue_t::element_type>(4);
+      const auto id = session_id_pings ? av_session_id_t {token} : av_session_id_t {asio::ip::address {loopback}};
+      ctx.message_queue_queue->raise(static_cast<socket_e>(channel), id, queues[channel]);
+    }
+
+    // Queued packets exercise both initial receives and callback rearming before the next handler runs.
+    for (int packet_index = 0; packet_index < 2; ++packet_index) {
+      video_sender.send_to(asio::buffer(packet), ctx.video_sock.local_endpoint());
+      audio_sender.send_to(asio::buffer(packet), ctx.audio_sock.local_endpoint());
+    }
+
+    auto shutdown = mail::man->event<bool>(mail::broadcast_shutdown);
+    shutdown->reset();
+    auto reset_shutdown = util::fail_guard([&shutdown]() {
+      shutdown->reset();
+    });
+    bool matched = true;
+    std::jthread observer {[&]() {
+      for (std::size_t channel = 0; channel < queues.size(); ++channel) {
+        for (int packet_index = 0; packet_index < 2; ++packet_index) {
+          auto received = queues[channel]->pop(1s);
+          if (!received || received->first != expected[channel] || received->second != packet) {
+            matched = false;
+          }
+        }
+      }
+      shutdown->raise(true);
+      ctx.io_context.stop();
+    }};
+    recvThread(ctx);
+    observer.join();
+    return matched;
+  }
+
+  /**
+   * @brief Accept a loopback ENet client on a test control server and read the retry timeout it configured.
+   *
+   * Registers one session with session-ID matching, binds the control server to an ephemeral loopback port and
+   * services a local ENet client with the matching connect data until `control_server_t::iterate()` accepts it.
+   *
+   * @return Minimum and maximum ENet retry timeout of the accepted server peer in milliseconds, or `std::nullopt`
+   *         when no peer was accepted within two seconds.
+   */
+  std::optional<std::pair<std::uint32_t, std::uint32_t>> test_accepted_peer_timeout() {
+    constexpr std::uint32_t connect_data = 0x5E551D01;
+
+    auto session = std::make_unique<session_t>();
+    session->config.mlFeatureFlags = ML_FF_SESSION_ID_V1;
+    session->control.connect_data = connect_data;
+
+    control_server_t server;
+    if (server.bind(net::af_e::IPV4, 0)) {
+      return std::nullopt;
+    }
+    {
+      auto lg = server._sessions.lock();
+      server._sessions->push_back(session.get());
+    }
+
+    net::host_t client {enet_host_create(AF_INET, nullptr, 1, 1, 0, 0)};
+    if (!client) {
+      return std::nullopt;
+    }
+    // Keep the bound IPv4 address and port and replace only the wildcard host with loopback.
+    ENetAddress address = server._host->address;
+    reinterpret_cast<sockaddr_in *>(&address.address)->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (!enet_host_connect(client.get(), &address, 1, connect_data)) {
+      return std::nullopt;
+    }
+
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> timeout;
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (!timeout && std::chrono::steady_clock::now() < deadline) {
+      ENetEvent event;
+      enet_host_service(client.get(), &event, 10);
+      server.iterate(10ms);
+      if (session->control.peer) {
+        timeout = std::pair {session->control.peer->timeoutMinimum, session->control.peer->timeoutMaximum};
+      }
+    }
+
+    auto lg = server._peer_to_session.lock();
+    server._peer_to_session->clear();
+    return timeout;
+  }
+#endif
 
   /**
    * @brief Run the broadcast video sender thread.
@@ -2853,7 +2984,9 @@ namespace stream {
       session.control.expected_peer_address = addr_string;
       BOOST_LOG(debug) << "Expecting incoming session connections from "sv << addr_string;
 
-      // Insert this session into the session list
+      // Insert this session into the session list. Its deadline comes first: the control thread ends
+      // a session whose deadline is unset as timed out.
+      session.pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
       {
         auto lg = session.broadcast_ref->control_server._sessions.lock();
         session.broadcast_ref->control_server._sessions->push_back(&session);
@@ -2865,8 +2998,6 @@ namespace stream {
 
       session.audio.peer.address(addr);
       session.audio.peer.port(0);
-
-      session.pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
 
       session.audioThread = std::jthread {audioThread, &session};
       session.videoThread = std::jthread {videoThread, &session};
