@@ -2246,7 +2246,7 @@ TEST_F(ConfigHttpSessionTest, FirstPasswordCanBeSetOnThisPc) {
   const auto saved_credentials_file = config::sunshine.credentials_file;
   config::sunshine.credentials_file = (test_web_dir / "credentials.json").string();
   config::sunshine.username.clear();
-  const nlohmann::json body {{"newUsername", "owner"}, {"newPassword", "newpass1"}, {"confirmNewPassword", "newpass1"}};
+  const nlohmann::json body {{"newUsername", "owner"}, {"newPassword", "1"}, {"confirmNewPassword", "1"}};
   const auto response = client->request("POST", "/api/password", body.dump(), {{"Origin", same_origin()}, {"Content-Type", "application/json"}});
   EXPECT_EQ(response->status_code, "200 OK") << response->content.string();
   EXPECT_EQ(config::sunshine.username, "owner");

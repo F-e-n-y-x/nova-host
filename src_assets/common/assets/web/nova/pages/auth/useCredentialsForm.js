@@ -7,9 +7,6 @@ import { computed, nextTick, reactive, shallowRef } from 'vue'
 import { apiFetch } from '../../../fetch_utils'
 import { setCsrfToken } from '../../auth'
 
-/** Minimum length for a new web UI password. */
-export const MIN_PASSWORD_LENGTH = 8
-
 /** serverError value when the host failed without saying why. */
 export const GENERIC_ERROR = 'generic'
 
@@ -26,9 +23,7 @@ export const RELOAD_DELAY_MS = 4000
 export function validateCredentials(values, { usernameRequired }) {
   const errors = {}
   if (usernameRequired && !values.username.trim()) errors.username = { key: 'nova.auth.username_required' }
-  if (values.password.length < MIN_PASSWORD_LENGTH) {
-    errors.password = { key: 'nova.auth.password_short', params: { min: MIN_PASSWORD_LENGTH } }
-  }
+  if (!values.password) errors.password = { key: 'nova.auth.password_required' }
   if (values.confirm !== values.password) errors.confirm = { key: 'nova.auth.password_mismatch' }
   return errors
 }

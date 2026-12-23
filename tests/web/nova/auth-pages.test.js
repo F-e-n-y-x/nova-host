@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 
 import { mountNova } from './helpers.js'
-import { MIN_PASSWORD_LENGTH, validateCredentials } from '../../../src_assets/common/assets/web/nova/pages/auth/useCredentialsForm.js'
+import { validateCredentials } from '../../../src_assets/common/assets/web/nova/pages/auth/useCredentialsForm.js'
 import Welcome from '../../../src_assets/common/assets/web/Welcome.vue'
 import Password from '../../../src_assets/common/assets/web/Password.vue'
 import Logout from '../../../src_assets/common/assets/web/Logout.vue'
@@ -25,15 +25,14 @@ const byLabel = (w, text) => {
 }
 
 describe('validateCredentials', () => {
-  it('requires a username only when asked, a minimum length and matching confirmation', () => {
-    const short = 'a'.repeat(MIN_PASSWORD_LENGTH - 1)
-    expect(validateCredentials({ username: ' ', password: short, confirm: 'x' }, { usernameRequired: true }))
+  it('requires a username only when asked, any password and a matching confirmation', () => {
+    expect(validateCredentials({ username: ' ', password: '', confirm: 'x' }, { usernameRequired: true }))
       .toEqual({
         username: { key: 'nova.auth.username_required' },
-        password: { key: 'nova.auth.password_short', params: { min: MIN_PASSWORD_LENGTH } },
+        password: { key: 'nova.auth.password_required' },
         confirm: { key: 'nova.auth.password_mismatch' },
       })
-    const good = 'correct horse'
+    const good = '1' // The owner chooses how long it is.
     expect(validateCredentials({ username: '', password: good, confirm: good }, { usernameRequired: false })).toEqual({})
   })
 })

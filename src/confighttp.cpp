@@ -2713,8 +2713,6 @@ namespace confighttp {
         if (config::sunshine.username.empty() || (boost::iequals(username, config::sunshine.username) && web_session::equal_ct(hash, config::sunshine.password))) {
           if (newPassword.empty() || newPassword != confirmPassword) {
             errors.emplace_back("Password Mismatch");
-          } else if (newPassword.size() < 8) {
-            errors.emplace_back("Password must be at least 8 characters");
           } else {
             const auto previous = request_session(request);
             http::save_user_creds(config::sunshine.credentials_file, newUsername, newPassword);
