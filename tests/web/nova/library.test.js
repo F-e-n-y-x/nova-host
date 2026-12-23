@@ -242,11 +242,11 @@ describe('Library page', () => {
 })
 
 describe('Add games sheet', () => {
-  function mountSheet() {
+  function mountSheet(open = false) {
     stubHost()
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { template: '<div />' } }] })
     const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
-    wrapper = mount(AddGamesSheet, { props: { open: false }, attachTo: document.body, global: { plugins: [router, i18n] } })
+    wrapper = mount(AddGamesSheet, { props: { open }, attachTo: document.body, global: { plugins: [router, i18n] } })
     return wrapper
   }
 
@@ -275,6 +275,12 @@ describe('Add games sheet', () => {
     expect(rows[2]).toContain('Scan')
     expect(rows[3]).toContain('Lutris')
     expect(document.querySelectorAll('.nv-addgames__source')[3].querySelector('button')).toBeNull()
+  })
+
+  it('asks for the launchers also when a link opens it straight away', async () => {
+    mountSheet(true)
+    await flushPromises()
+    expect(calls.some((c) => c.url === './api/library/sources')).toBe(true)
   })
 
   it('scans, reviews with confidence and duplicates, and imports the selection', async () => {

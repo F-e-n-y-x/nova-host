@@ -40,7 +40,7 @@ const steps = computed(() => [
       <ul>
         <li v-for="a in addresses" :key="a.address">
           <code class="nv-mono">{{ a.address }}</code>
-          <span v-if="a.kind === 'tailscale'"> {{ t('nova.pair.via_tailscale') }}</span>
+          <span v-if="a.kind === 'tailscale'" class="nv-how__via">{{ t('nova.pair.via_tailscale') }}</span>
         </li>
       </ul>
     </div>
@@ -127,6 +127,10 @@ const steps = computed(() => [
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  .nv-how__via {
+    margin-left: var(--nv-space-2);
   }
 
   .nv-how__foot code {

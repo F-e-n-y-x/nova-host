@@ -109,13 +109,14 @@ async function loadLaunchers() {
   for (const l of launchers.value || []) unavailable[l.id] = !l.installed
 }
 
+// Immediate: a link to /library?add=1 mounts the sheet already open.
 watch(open, (isOpen) => {
   if (isOpen) {
     reset()
     loadLaunchers()
   }
   else stopPolling()
-})
+}, { immediate: true })
 
 function reset() {
   stopPolling()
