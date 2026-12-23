@@ -35,3 +35,15 @@ TEST(RtspPendingLaunch, WithoutCertificatesTheUniqueIdDecides) {
   EXPECT_FALSE(rtsp_stream::replaces_pending_launch(session("", "AAAA"), session("", "BBBB")));
   EXPECT_FALSE(rtsp_stream::replaces_pending_launch(session("", ""), session("", "")));
 }
+
+// The Pi 5 pattern: a device reconnects while its first session still streams. That session must
+// end, or the reconnect runs next to it as "another device" (no display resize) until the ping timeout.
+TEST(RtspReconnect, TheSameDeviceReplacesItsSessionEvenWhileItStreams) {
+  EXPECT_TRUE(rtsp_stream::replaced_by_reconnect("PHONE-CERT", "PHONE-CERT"));
+}
+
+TEST(RtspReconnect, AnotherDevicesSessionIsLeftAlone) {
+  EXPECT_FALSE(rtsp_stream::replaced_by_reconnect("TABLET-CERT", "PHONE-CERT"));
+  EXPECT_FALSE(rtsp_stream::replaced_by_reconnect("", "")) << "no certificate, no way to tell it is the same device";
+  EXPECT_FALSE(rtsp_stream::replaced_by_reconnect("PHONE-CERT", ""));
+}

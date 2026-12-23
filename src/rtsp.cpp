@@ -682,17 +682,17 @@ namespace rtsp_stream {
     }
 
     /**
-     * @brief End the certificate's sessions that aren't streaming (no first ping yet, or stopping).
+     * @brief End the sessions a reconnect from this certificate replaces.
      *
      * @param cert Certificate data or object used by the operation.
      * @return How many sessions were ended.
      */
-    int clear_stale_by_cert(std::string_view cert) {
+    int clear_replaced_by(std::string_view cert) {
       int ended = 0;
       auto lg = _session_slots.lock();
       for (auto i = _session_slots->begin(); i != _session_slots->end();) {
         auto &slot = *(*i);
-        if (stream::session::client_cert(slot) == cert && !stream::session::streaming(slot)) {
+        if (replaced_by_reconnect(stream::session::client_cert(slot), cert)) {
           stream::session::stop(slot);
           stream::session::join(slot);
           i = _session_slots->erase(i);
@@ -880,13 +880,14 @@ namespace rtsp_stream {
     input::terminate_gamepads();
   }
 
-  int end_stale_sessions_for_cert(std::string_view cert) {
-    if (cert.empty()) {
-      return 0;
-    }
-    const int ended = server.clear_stale_by_cert(cert);
+  bool replaced_by_reconnect(std::string_view session_cert, std::string_view cert) {
+    return !cert.empty() && session_cert == cert;
+  }
+
+  int end_sessions_replaced_by(std::string_view cert) {
+    const int ended = server.clear_replaced_by(cert);
     if (ended > 0) {
-      BOOST_LOG(info) << "Ended "sv << ended << " session(s) this device abandoned before they started streaming"sv;
+      BOOST_LOG(info) << "The same device reconnected; ended its "sv << ended << " earlier session(s)"sv;
     }
     return ended;
   }
