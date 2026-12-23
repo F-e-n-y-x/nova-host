@@ -89,7 +89,7 @@ function emitClose(row) {
 </script>
 
 <template>
-  <NvCard :title="t('nova.overview.library_title')" flush class="nv-lib">
+  <NvCard :title="t('nova.overview.library_title')" collapse="overview.library" flush class="nv-lib">
     <template #actions>
       <span v-if="total" class="nv-muted">{{ t('nova.overview.apps_count', { n: total }, total) }}</span>
       <RouterLink to="/library">{{ t('nova.overview.view_all') }}</RouterLink>

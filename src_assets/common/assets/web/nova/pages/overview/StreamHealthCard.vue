@@ -83,7 +83,7 @@ const recent = computed(() => {
 </script>
 
 <template>
-  <NvCard :title="t('nova.overview.health_title')" flush class="nv-sh">
+  <NvCard :title="t('nova.overview.health_title')" collapse="overview.health" flush class="nv-sh">
     <template #actions><span v-if="note" class="nv-sh__note">{{ note }}</span></template>
 
     <div v-if="loading" class="nv-sh__block" aria-busy="true">

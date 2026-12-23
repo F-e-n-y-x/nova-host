@@ -59,7 +59,7 @@ const alt = computed(() => t('nova.overview.preview_alt', { display: current.val
 </script>
 
 <template>
-  <NvCard ref="root" :title="t('nova.overview.preview_title')" class="nv-pv">
+  <NvCard :title="t('nova.overview.preview_title')" collapse="overview.preview" class="nv-pv">
       <template #actions>
         <span v-if="chip && displayMenu.length <= 1" class="nv-mono nv-pv__chip">{{ chip }}</span>
         <NvActionMenu v-else-if="displayMenu.length > 1" :label="t('nova.overview.switch_display')" :items="displayMenu" size="sm">
@@ -68,7 +68,7 @@ const alt = computed(() => t('nova.overview.preview_alt', { display: current.val
         <NvIconButton :label="t('nova.overview.refresh_preview')" size="sm" @click="refreshPreview()"><RefreshCw :size="16" /></NvIconButton>
       </template>
 
-      <div class="nv-pv__frame" :aria-busy="previewState.loading ? 'true' : null">
+      <div ref="root" class="nv-pv__frame" :aria-busy="previewState.loading ? 'true' : null">
         <img v-if="previewState.url" :src="previewState.url" :alt="alt" class="nv-pv__img">
         <div v-else-if="previewState.loading || previewState.available === null" class="nv-pv__placeholder" aria-hidden="true">
           <NvSkeleton width="100%" height="100%" radius="0" />

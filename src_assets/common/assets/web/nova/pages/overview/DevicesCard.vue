@@ -52,7 +52,7 @@ const shown = computed(() => rows.value.slice(0, PREVIEW))
 </script>
 
 <template>
-  <NvCard :title="t('nova.overview.devices_title')" flush class="nv-devc">
+  <NvCard :title="t('nova.overview.devices_title')" collapse="overview.devices" flush class="nv-devc">
     <template #actions><RouterLink to="/devices">{{ t('nova.overview.manage') }}</RouterLink></template>
 
     <div v-if="loading" class="nv-devc__pad" aria-busy="true">

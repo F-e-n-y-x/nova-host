@@ -52,7 +52,7 @@ const items = computed(() => {
 </script>
 
 <template>
-  <NvCard :title="t('nova.overview.hardware_title')" class="nv-hw">
+  <NvCard :title="t('nova.overview.hardware_title')" collapse="overview.hardware" class="nv-hw">
     <template #actions><RouterLink to="/settings#encoder">{{ t('nova.overview.encoder_settings') }}</RouterLink></template>
     <div v-if="loading" aria-busy="true"><span class="nv-visually-hidden">{{ t('nova.common.loading') }}</span><NvSkeleton :lines="4" /></div>
     <NvDataList v-else :items="items" term-width="96px" />

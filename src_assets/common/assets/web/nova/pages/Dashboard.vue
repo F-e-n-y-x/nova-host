@@ -197,14 +197,15 @@ async function closeApp() {
                       @close="(a) => (closeTarget = a)" />
       <NvAttention v-if="issues.length" :issues="issues" class="nv-ov__full" @ignore="ignoreIssue" />
 
-      <PreviewCard v-if="o.displays.data.value !== null || previewState.available !== false" :live="streaming"
-                   :device="session?.client_name || ''" :displays="o.displays.data.value" class="nv-ov__c7" />
-      <StreamHealthCard v-if="live.state.available !== false || o.history.data.value !== null" :session="session"
-                        :history="o.history.data.value" :loading="o.history.loading.value && live.state.available === null" class="nv-ov__c5" />
-
-      <LibraryCard :data="o.apps.data.value" :loading="o.apps.loading.value" :error="o.apps.error.value" class="nv-ov__c7"
-                   @retry="o.apps.reload()" @close="(a) => (closeTarget = a)" />
+      <div class="nv-ov__c7 nv-ov__stack">
+        <PreviewCard v-if="o.displays.data.value !== null || previewState.available !== false" :live="streaming"
+                     :device="session?.client_name || ''" :displays="o.displays.data.value" />
+        <LibraryCard :data="o.apps.data.value" :loading="o.apps.loading.value" :error="o.apps.error.value"
+                     @retry="o.apps.reload()" @close="(a) => (closeTarget = a)" />
+      </div>
       <div class="nv-ov__c5 nv-ov__stack">
+        <StreamHealthCard v-if="live.state.available !== false || o.history.data.value !== null" :session="session"
+                          :history="o.history.data.value" :loading="o.history.loading.value && live.state.available === null" />
         <DevicesCard :devices="o.clients.data.value" :loading="o.clients.loading.value" :error="o.clients.error.value"
                      :streaming-uuids="streamingUuids" @retry="o.clients.reload()" />
         <HardwareCard :info="o.hostInfo.data.value" :log-encoders="o.logEncoders.value" :loading="o.hostInfo.loading.value" />
@@ -232,7 +233,7 @@ async function closeApp() {
     gap: var(--nv-space-4);
     min-width: 0;
   }
-  .nv-ov__stack > .nv-hw { flex-grow: 1; }
+  .nv-ov__stack > .nv-card:last-child:not(.nv-card--collapsed) { flex-grow: 1; }
 
   @media (max-width: 1279px) {
     .nv-ov__c7, .nv-ov__c5 { grid-column: 1 / -1; }

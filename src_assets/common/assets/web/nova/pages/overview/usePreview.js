@@ -6,7 +6,7 @@
  * least one consumer is on screen. 404 = the host has no preview API (`available` false);
  * 503 = capture unavailable right now (`unavailable` with the host's message); 429 = skip a beat.
  */
-import { onBeforeUnmount, onMounted, reactive } from 'vue'
+import { reactive, watchPostEffect } from 'vue'
 import { apiFetch } from '../../../fetch_utils'
 
 // Each picture is a full desktop capture, scaled and compressed on the CPU.
@@ -114,7 +114,7 @@ export function watchPreview() {
 }
 
 /**
- * Poll the preview while `el` is on screen (IntersectionObserver; always-on without it).
+ * Poll the preview while `el` exists and is on screen (IntersectionObserver; always-on without it).
  *
  * @param {import('vue').Ref<HTMLElement|object|null>} el Element (or component instance) to watch.
  */
@@ -123,8 +123,15 @@ export function usePreviewWhileVisible(el) {
   let observer = null
   const start = () => { if (!release) release = watchPreview() }
   const stop = () => { if (release) { release(); release = null } }
-  onMounted(() => {
+  // The element goes away while its card is collapsed: nothing is captured then.
+  watchPostEffect((onCleanup) => {
     const target = el.value?.$el ?? el.value
+    onCleanup(() => {
+      observer?.disconnect()
+      observer = null
+      stop()
+    })
+    if (!target) return
     if (typeof IntersectionObserver === 'undefined' || !(target instanceof Element)) {
       start()
       return
@@ -134,10 +141,6 @@ export function usePreviewWhileVisible(el) {
       else stop()
     })
     observer.observe(target)
-  })
-  onBeforeUnmount(() => {
-    observer?.disconnect()
-    stop()
   })
 }
 
