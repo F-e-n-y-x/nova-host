@@ -30,7 +30,16 @@ namespace app_lifecycle {
     }
     if (seen.sessions > 0) {
       idle_since_.reset();
+      orphan_since_.reset();
       return action_e::none;
+    }
+    if (!seen.display_orphaned) {
+      orphan_since_.reset();
+    } else if (!orphan_since_) {
+      orphan_since_ = now;
+    } else if (now - *orphan_since_ >= orphan_grace) {
+      orphan_since_.reset();
+      return action_e::orphaned;
     }
     if (!seen.app_running) {
       idle_since_.reset();
@@ -218,6 +227,7 @@ namespace app_lifecycle {
         // Also reaps the app and runs its undo commands when it exited.
         seen.app_running = proc::proc.running() > 0;
         seen.display_held = display_follow::held();
+        seen.display_orphaned = display_follow::orphaned();
       }
     }
 
@@ -233,6 +243,12 @@ namespace app_lifecycle {
       case action_e::cleanup:
         BOOST_LOG(info) << "App lifecycle: the app ended while no device was connected; stopping the display kept for it"sv;
         display_follow::app_closed();
+        return;
+      case action_e::orphaned:
+        // /launch or /resume switched the display, then no stream ever connected (503, or the
+        // client gave up before RTSP): nothing else would ever end it.
+        BOOST_LOG(info) << "App lifecycle: a stream was requested but never connected; handling it like a disconnect"sv;
+        display_follow::last_session_ended();
         return;
       case action_e::idle_quit:
         if (rtsp_stream::session_count() > 0) {

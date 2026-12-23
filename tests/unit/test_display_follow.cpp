@@ -725,6 +725,25 @@ TEST_F(DisplayFollowVirtualTest, NoAppRunningStillLingersThenStops) {
 
 // ---- Display scale (/display-scale) ----
 
+TEST_F(DisplayFollowVirtualTest, ARequestWithoutAStreamIsOrphanedUntilHandledLikeADisconnect) {
+  auto controller = make_virtual();
+  EXPECT_FALSE(controller.orphaned());
+  controller.on_stream_request("virtual", script, phone("virtual"), false, false, "headless_x");
+  EXPECT_TRUE(controller.orphaned()) << "switched, nothing will end it unless a stream does";
+  app_alive = true;
+  controller.on_last_session_end(script, 30s);  // what app_lifecycle does after the grace period
+  EXPECT_TRUE(controller.held());
+  EXPECT_FALSE(controller.orphaned());
+  app_alive = false;
+  controller.end_now(script);
+  controller.on_stream_request("virtual", script, phone("virtual"), false, false, "headless_x");
+  controller.on_last_session_end(script, 30s);
+  EXPECT_TRUE(controller.lingering());
+  EXPECT_FALSE(controller.orphaned());
+  fire();
+  EXPECT_FALSE(controller.virtual_target()) << "no app: the display goes after the linger";
+}
+
 TEST_F(DisplayFollowVirtualTest, ScaleNeedsAVirtualDisplay) {
   auto controller = make_virtual();
   EXPECT_EQ(controller.set_scale(150), display_follow::scale_result_e::not_virtual);

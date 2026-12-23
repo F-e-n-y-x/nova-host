@@ -453,6 +453,11 @@ namespace display_follow {
     return held_;
   }
 
+  bool controller_t::orphaned() const {
+    std::lock_guard lg {mutex_};
+    return (virtual_ || active_) && !held_ && !lingering_;
+  }
+
   scale_result_e controller_t::set_scale(const int percent) {
     if (!virtual_display::valid_scale(percent)) {
       return scale_result_e::invalid;
@@ -856,6 +861,10 @@ namespace display_follow {
 
   bool held() {
     return instance().held();
+  }
+
+  bool orphaned() {
+    return instance().orphaned();
   }
 
   bool lingering() {

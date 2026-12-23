@@ -29,6 +29,7 @@ namespace app_lifecycle {
     none,  ///< Nothing to do.
     cleanup,  ///< The app is gone while a virtual display is still kept for it: stop the display.
     idle_quit,  ///< No device for app_idle_quit_hours: end the app (then stop its display).
+    orphaned,  ///< A display was switched for a stream that never connected: treat it as a disconnect.
   };
 
   /**
@@ -39,6 +40,7 @@ namespace app_lifecycle {
     int sessions = 0;  ///< Stream sessions, connected or starting.
     bool display_held = false;  ///< A virtual display is kept for the app with nobody connected.
     bool busy = false;  ///< A launch or resume is being handled: leave everything alone.
+    bool display_orphaned = false;  ///< A virtual display (or Mirror switch) is up with no session, neither held nor lingering.
   };
 
   /**
@@ -52,6 +54,8 @@ namespace app_lifecycle {
      * @brief Decide what to do now.
      *
      * The idle timer starts when an app runs with no session, and is reset by any session.
+     * A display left orphaned (a /launch or /resume whose stream never connected) for
+     * orphan_grace is reported once as action_e::orphaned.
      *
      * @param seen What the host looks like.
      * @param now Current time.
@@ -67,8 +71,14 @@ namespace app_lifecycle {
      */
     std::optional<clock::time_point> idle_since() const;
 
+    /**
+     * @brief How long a display may stay orphaned: longer than a pending launch waits for its client (ping_timeout).
+     */
+    static constexpr std::chrono::seconds orphan_grace {30};
+
   private:
     std::optional<clock::time_point> idle_since_;
+    std::optional<clock::time_point> orphan_since_;
   };
 
   /**

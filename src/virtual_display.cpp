@@ -336,6 +336,14 @@ namespace virtual_display {
     return target_slot();
   }
 
+  bool server_alive(const target_t &target) {
+#ifdef _WIN32
+    return true;
+#else
+    return target.server_pid <= 0 || real_alive(target.server_pid);
+#endif
+  }
+
   scoped_x_env_t::scoped_x_env_t(const std::optional<target_t> &target):
       lock_ {env_mutex()} {
     if (!target || target->display.empty()) {
@@ -713,6 +721,7 @@ namespace virtual_display {
       return std::nullopt;
     }
     target_ = target_t {display, xauth.string(), mode.width, mode.height, mode.fps};
+    target_->server_pid = server_pid_;
     if (const auto first_word = wm_.substr(0, wm_.find(' ')); fs::path(first_word).filename() == "nova-vd-session") {
       // The session publishes its private D-Bus address there (see vd_app_launch::session_env()).
       target_->session_dir = (dir / "session").string();
@@ -736,6 +745,11 @@ namespace virtual_display {
 
   bool x_server_t::resize(const mode_t &mode) {
     if (!running() || mode.width <= 0 || mode.height <= 0) {
+      return false;
+    }
+    if (!ops_.alive(server_pid_)) {
+      // A dead server would stream a frozen (or no) picture: the caller starts a fresh one.
+      BOOST_LOG(error) << "Virtual display: the X server of "sv << target_->display << " has exited"sv;
       return false;
     }
     if (target_->width == mode.width && target_->height == mode.height) {

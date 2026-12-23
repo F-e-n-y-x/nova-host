@@ -247,6 +247,16 @@ namespace display_follow {
     bool end_now(const std::string &cmd);
 
     /**
+     * @brief Whether a display is switched with nothing to end it: neither held nor lingering.
+     *
+     * True while a stream runs, and also after a /launch or /resume whose stream never
+     * connected; app_lifecycle tells them apart by the session count.
+     *
+     * @return True when the virtual display runs or the desktop is switched, and it is neither held nor lingering.
+     */
+    bool orphaned() const;
+
+    /**
      * @brief Whether a teardown is pending after the last disconnect.
      *
      * @return True during the grace period.
@@ -452,6 +462,13 @@ namespace display_follow {
    * @return See controller_t::held().
    */
   bool held();
+
+  /**
+   * @brief See controller_t::orphaned() (process-wide controller).
+   *
+   * @return True when a switched display has nothing to end it.
+   */
+  bool orphaned();
 
   /**
    * @brief Whether the process-wide controller is waiting out the linger.

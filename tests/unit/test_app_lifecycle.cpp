@@ -176,3 +176,25 @@ TEST(AppLifecycle, IdleQuitHoursDefaultsToNeverAndIsBounded) {
   std::error_code ec;
   std::filesystem::remove(apps, ec);
 }
+
+TEST(AppLifecycle, AStreamThatNeverConnectedIsHandledLikeADisconnect) {
+  tracker_t tracker;
+  const auto t0 = tracker_t::clock::time_point {} + 1h;
+  observation_t orphan {.app_running = true, .sessions = 0, .display_held = false, .busy = false, .display_orphaned = true};
+  EXPECT_EQ(tracker.tick(orphan, t0, 0s), action_e::none);
+  EXPECT_EQ(tracker.tick(orphan, t0 + 25s, 0s), action_e::none) << "the client may still be connecting";
+  EXPECT_EQ(tracker.tick(orphan, t0 + tracker_t::orphan_grace, 0s), action_e::orphaned);
+  EXPECT_EQ(tracker.tick(orphan, t0 + tracker_t::orphan_grace + 5s, 0s), action_e::none) << "reported once";
+}
+
+TEST(AppLifecycle, AConnectingStreamIsNotOrphaned) {
+  tracker_t tracker;
+  const auto t0 = tracker_t::clock::time_point {} + 1h;
+  observation_t orphan {.app_running = true, .sessions = 0, .display_held = false, .busy = false, .display_orphaned = true};
+  EXPECT_EQ(tracker.tick(orphan, t0, 0s), action_e::none);
+  auto connected = streaming();
+  connected.display_orphaned = true;  // switched, but now with its session
+  EXPECT_EQ(tracker.tick(connected, t0 + 10s, 0s), action_e::none);
+  EXPECT_EQ(tracker.tick(orphan, t0 + 35s, 0s), action_e::none) << "the session reset the grace period";
+  EXPECT_EQ(tracker.tick(orphan, t0 + 65s, 0s), action_e::orphaned);
+}

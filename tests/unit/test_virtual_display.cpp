@@ -282,6 +282,25 @@ TEST_F(VirtualDisplayTest, RefusesWithoutAnNvidiaGpuOrASize) {
   EXPECT_TRUE(sys.server_argv.empty());
 }
 
+TEST_F(VirtualDisplayTest, ADeadServerIsNeverReused) {
+  auto server = make("");
+  const auto target = server.start({1920, 1080, 60});
+  ASSERT_TRUE(target);
+  EXPECT_EQ(target->server_pid, 1000);
+  sys.alive.erase(1000);  // Xorg crashed
+  EXPECT_FALSE(server.resize({1920, 1080, 60})) << "even at the same size, so the controller starts a fresh display";
+}
+
+TEST(VirtualDisplayHelpers, ServerAliveFollowsThePid) {
+  EXPECT_TRUE(vd::server_alive({":20"})) << "unknown pid";
+  vd::target_t me {":20"};
+  me.server_pid = getpid();
+  EXPECT_TRUE(vd::server_alive(me));
+  vd::target_t gone {":20"};
+  gone.server_pid = 999999999;
+  EXPECT_FALSE(vd::server_alive(gone));
+}
+
 TEST_F(VirtualDisplayTest, ResizeFollowsANewClient) {
   auto server = make("");
   ASSERT_TRUE(server.start({2340, 1080, 120}));

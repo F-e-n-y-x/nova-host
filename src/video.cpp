@@ -38,6 +38,7 @@ extern "C" {
 #include "platform/common.h"
 #include "sync.h"
 #include "video.h"
+#include "virtual_display.h"
 
 #ifdef _WIN32
 extern "C" {
@@ -1913,6 +1914,13 @@ namespace video {
               // Release the display before reenumerating displays, since some capture backends
               // only support a single display session per device/application.
               disp.reset();
+
+              // Nova: a virtual display whose X server exited never comes back; end the stream
+              // (the next request starts a fresh display) instead of retrying forever on a frozen picture.
+              if (const auto vd = virtual_display::capture_target(); vd && !virtual_display::server_alive(*vd)) {
+                BOOST_LOG(error) << "Virtual display "sv << vd->display << " is gone (its X server exited); ending the stream on it"sv;
+                return;
+              }
 
               // Refresh display names since a display removal might have caused the reinitialization
               refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);

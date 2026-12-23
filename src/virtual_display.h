@@ -32,6 +32,7 @@ namespace virtual_display {
     int fps = 0;  ///< Frame rate the display was created for (the client's).
     int scale = 100;  ///< Display scale in percent (100, 125, 150, 175 or 200).
     std::string session_dir;  ///< Nova: state directory of the desktop session (nova-vd-session) on this display, empty without one.
+    long server_pid = 0;  ///< Pid of its X server, 0 when unknown.
   };
 
   /**
@@ -70,6 +71,14 @@ namespace virtual_display {
    * @return The virtual display, or std::nullopt when capture uses the desktop.
    */
   std::optional<target_t> capture_target();
+
+  /**
+   * @brief Whether a display's X server still runs.
+   *
+   * @param target The display.
+   * @return False once its server exited (or became a zombie); true when the pid is unknown.
+   */
+  bool server_alive(const target_t &target);
 
   /**
    * @brief Point DISPLAY and XAUTHORITY at a display for the lifetime of this object.
