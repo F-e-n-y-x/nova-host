@@ -44,6 +44,7 @@ Android app.
   with your wallpaper, icons and a taskbar. Your own desktop, windows and cursor stay untouched; the
   stream gets its own mouse, keyboard and audio. It survives quick reconnects and resolution changes.
 - 📱 **Portrait streaming** and **desktop scaling** (100–200 %) on the virtual display.
+- 🟢 The virtual display needs an **NVIDIA** graphics card. On Intel and AMD, Nova streams the desktop itself.
 
 **Streaming**
 - 🎮 **Native NVENC with loss recovery** — on a lost packet only the damaged frames are repaired
@@ -74,7 +75,9 @@ Android app.
 - 🍷 **Windows games** — run through GE-Proton (umu) with a separate prefix per game; Lutris optional.
 
 **Web UI & devices**
-- 🎨 **Redesigned web UI** — live desktop preview, stream bar with a network graph, dark and light.
+- 🎨 **Redesigned web UI** — live preview of your desktops and the virtual display, stream bar with a
+  network graph, cards you can collapse, dark and light.
+- ⚙️ **Simple settings** — the options most people change come first; search finds all the others.
 - 🔐 **Per-device permissions** — decide what each paired device may do; rename or unpair anytime.
 - 🏷️ **Auto device names** — pairing fills in the name for you, e.g. *Nebula from Ayush's S25 Ultra*.
 - 📈 **Session history & health checks** — what streamed, how well, and what needs attention.
@@ -93,7 +96,9 @@ Download the [latest release](https://github.com/F-e-n-y-x/nova-host/releases/la
 | **Ubuntu / Debian / Mint** | `nova-host-*-amd64.deb` | `sudo apt install ./nova-host-*.deb` |
 | **Fedora / Nobara / Bazzite** | `nova-host-fedora-*-x86_64.rpm` | `sudo dnf install ./nova-host-*.rpm` |
 
-Then open `https://<host-ip>:47990`, create a login, and pair Nebula or Moonlight.
+Nova starts by itself, and the installer sets up the clipboard and Wake-on-LAN. Open
+`https://<PC address>:47990` on the PC or any device on your home network, create a login right away
+(until you do, anyone on that network can), and pair Nebula or Moonlight.
 Settings live in `~/.config/nova-host/`. Nova replaces the `sunshine` and `zenith` packages and
 copies their settings over on first start.
 
