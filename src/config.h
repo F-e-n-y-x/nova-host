@@ -140,6 +140,7 @@ namespace config {
     std::string virtual_display;  ///< Nova: "headless_x" (default) gives Virtual display streams their own X server; "off" sends them through display_follow_cmd.
     std::string virtual_display_wm;  ///< Nova: window manager started on the virtual display ("openbox"), empty for none.
     std::string virtual_display_session;  ///< Nova: "desktop" (default) runs Nova's desktop session (wallpaper, icons, panel, menu) on the virtual display; "bare" only the window manager.
+    std::string virtual_display_steam;  ///< Nova: a Steam game launched on the virtual display while Steam is open on another display: "restart" (default) moves Steam over, "refuse" fails the launch with a message, "desktop" lets it open where Steam is.
     int virtual_display_linger;  ///< Nova: seconds the virtual display, its app and a Mirror switch outlive the last disconnect (a quick reconnect resumes them); 0 = tear down at once.
     int virtual_display_fps_cap;  ///< Nova: frame cap for apps on the virtual display: 0 = the client's frame rate, -1 = none, >0 = that rate.
     std::string encoder;  ///< Encoder backend name selected by configuration.

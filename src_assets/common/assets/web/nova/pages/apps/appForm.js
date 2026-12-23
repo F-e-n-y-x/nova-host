@@ -159,6 +159,17 @@ export function perfSummary(app) {
   return parts
 }
 
+/**
+ * Whether an app's command runs Steam (`steam ...` or the Steam Flatpak), like src/vd_app_launch.cpp steam_prefix().
+ *
+ * @param {object} app Application or form.
+ * @returns {boolean} True for Steam launches.
+ */
+export function runsSteam(app) {
+  const cmd = String(app?.cmd ?? '')
+  return /(^|[\s/])steam(\s|$)/.test(cmd) || cmd.includes('com.valvesoftware.Steam')
+}
+
 /** Seconds the host waits for app processes to exit when no timeout is stored. */
 export const DEFAULT_EXIT_TIMEOUT = 5
 
@@ -184,6 +195,7 @@ export function newAppForm() {
     detached: [],
     'image-path': '',
     'nova-perf': perfForm(),
+    'nova-vd-steam': '',
   }
 }
 
@@ -213,6 +225,7 @@ export function formFromApp(app, index, platform) {
   form['wait-all'] = form['wait-all'] ?? true
   form['exit-timeout'] = form['exit-timeout'] ?? DEFAULT_EXIT_TIMEOUT
   form['nova-perf'] = perfForm(app)
+  form['nova-vd-steam'] = ['restart', 'refuse', 'desktop'].includes(form['nova-vd-steam']) ? form['nova-vd-steam'] : ''
   if (isWindowsGame(form)) form['nova-compat'] = compatForm(form['nova-compat'])
   return form
 }
@@ -283,6 +296,7 @@ export function buildPayload(form) {
     if (compat) payload['nova-compat'] = compat
     else delete payload['nova-compat']
   }
+  if (!payload['nova-vd-steam']) delete payload['nova-vd-steam']
   if (payload['nova-perf']) {
     const perf = perfPayload(payload['nova-perf'])
     if (perf) payload['nova-perf'] = perf

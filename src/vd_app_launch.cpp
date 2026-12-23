@@ -6,11 +6,19 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstddef>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <string_view>
 #include <thread>
+
+#ifndef _WIN32
+  #include <sys/socket.h>
+  #include <sys/stat.h>
+  #include <sys/un.h>
+  #include <unistd.h>
+#endif
 
 // lib includes
 #include <nlohmann/json.hpp>
@@ -384,20 +392,140 @@ namespace vd_app_launch {
     } catch (const std::exception &) {
       return {};
     }
-    // Without the bus the other variables would only half-isolate the app. A bus whose socket is
-    // gone (the session ended after publishing it) is worse than none: sandboxed launchers such as
-    // Proton's bwrap refuse to start when the socket path is missing.
-    const bool has_bus = std::ranges::any_of(env, [&ec](const auto &kv) {
-      if (kv.first != "DBUS_SESSION_BUS_ADDRESS") {
+    // Without the bus the other variables would only half-isolate the app. A bus that is gone (the
+    // session ended after publishing it) is worse than none: sandboxed launchers such as Proton's
+    // bwrap refuse to start when the socket path is missing.
+    const bool has_bus = std::ranges::any_of(env, [](const auto &kv) {
+      return kv.first == "DBUS_SESSION_BUS_ADDRESS" && bus_reachable(kv.second);
+    });
+    if (!has_bus) {
+      return {};
+    }
+    return env;
+  }
+
+  namespace {
+    std::string read_all(const fs::path &file) {
+      std::ifstream in {file, std::ios::binary};
+      return std::string {std::istreambuf_iterator<char> {in}, std::istreambuf_iterator<char> {}};
+    }
+
+    /**
+     * @brief Whether a /proc/<pid> entry is a live process (a zombie has exited; it only waits for its parent).
+     */
+    bool alive(const fs::path &dir) {
+      const auto text = read_all(dir / "stat");
+      const auto paren = text.rfind(')');
+      return paren != std::string::npos && paren + 2 < text.size() && text[paren + 2] != 'Z';
+    }
+  }  // namespace
+
+  bool bus_reachable(std::string_view address) {
+#ifdef _WIN32
+    return !address.empty();
+#else
+    while (!address.empty()) {
+      const auto semi = address.find(';');
+      const auto entry = address.substr(0, semi);
+      address = semi == std::string_view::npos ? std::string_view {} : address.substr(semi + 1);
+      if (!entry.starts_with("unix:")) {
+        if (!entry.empty()) {
+          return true;  // tcp and others: not ours to judge
+        }
+        continue;
+      }
+      std::string path;
+      bool abstract = false;
+      for (auto keys = entry.substr(5); !keys.empty();) {
+        const auto comma = keys.find(',');
+        const auto kv = keys.substr(0, comma);
+        keys = comma == std::string_view::npos ? std::string_view {} : keys.substr(comma + 1);
+        if (kv.starts_with("path=")) {
+          path = kv.substr(5);
+        } else if (kv.starts_with("abstract=")) {
+          path = kv.substr(9);
+          abstract = true;
+        }
+      }
+      sockaddr_un sa {};
+      sa.sun_family = AF_UNIX;
+      const std::size_t offset = abstract ? 1 : 0;
+      if (path.empty() || path.size() + offset >= sizeof(sa.sun_path)) {
+        continue;
+      }
+      std::copy(path.begin(), path.end(), sa.sun_path + offset);
+      const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+      if (fd < 0) {
+        return true;  // can't tell
+      }
+      const auto len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + offset + path.size() + (abstract ? 0 : 1));
+      const bool ok = ::connect(fd, reinterpret_cast<const sockaddr *>(&sa), len) == 0;
+      ::close(fd);
+      if (ok) {
+        return true;
+      }
+    }
+    return false;
+#endif
+  }
+
+  std::string steam_prefix(const std::string &cmd) {
+    const auto program = find_program(cmd);
+    if (!program || (program->name != "steam" && program->flatpak_id != "com.valvesoftware.Steam")) {
+      return {};
+    }
+    return cmd.substr(0, program->insert_at);
+  }
+
+  std::optional<steam_client_t> find_steam(const fs::path &proc_root) {
+#ifdef _WIN32
+    return std::nullopt;
+#else
+    std::optional<steam_client_t> steam;
+    bool game_running = false;
+    std::error_code ec;
+    for (fs::directory_iterator it {proc_root, ec}; !ec && it != fs::directory_iterator {}; it.increment(ec)) {
+      const auto name = it->path().filename().string();
+      struct stat st {};
+      if (name.empty() || !std::ranges::all_of(name, ::isdigit) || ::stat(it->path().c_str(), &st) != 0 || st.st_uid != ::getuid() || !alive(it->path())) {
+        continue;
+      }
+      // Steam starts every game under `reaper SteamLaunch AppId=N -- ...`.
+      if (read_all(it->path() / "cmdline").find("SteamLaunch"s + '\0') != std::string::npos) {
+        game_running = true;
+      }
+      auto comm = read_all(it->path() / "comm");
+      while (!comm.empty() && comm.back() == '\n') {
+        comm.pop_back();
+      }
+      if (comm != "steam" || steam) {
+        continue;
+      }
+      steam = steam_client_t {std::stoi(name)};
+      const auto env = read_all(it->path() / "environ");
+      for (std::size_t pos = 0; pos < env.size();) {
+        const auto end = std::min(env.find('\0', pos), env.size());
+        if (std::string_view entry {env.data() + pos, end - pos}; entry.starts_with("DISPLAY=")) {
+          steam->display = std::string {entry.substr(8)};
+        }
+        pos = end + 1;
+      }
+    }
+    if (steam) {
+      steam->game_running = game_running;
+    }
+    return steam;
+#endif
+  }
+
+  bool wait_exited(const fs::path &proc_root, const int pid, const std::chrono::milliseconds wait) {
+    const auto deadline = std::chrono::steady_clock::now() + wait;
+    while (alive(proc_root / std::to_string(pid))) {
+      if (std::chrono::steady_clock::now() >= deadline) {
         return false;
       }
-      constexpr std::string_view prefix = "unix:path=";
-      if (!kv.second.starts_with(prefix)) {
-        return true;  // abstract or tcp: nothing on disk to check
-      }
-      const auto path = kv.second.substr(prefix.size(), kv.second.find(',') - prefix.size());
-      return fs::exists(path, ec);
-    });
-    return has_bus ? env : env_list_t {};
+      std::this_thread::sleep_for(100ms);
+    }
+    return true;
   }
 }  // namespace vd_app_launch

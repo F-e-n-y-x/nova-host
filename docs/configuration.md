@@ -3528,6 +3528,66 @@ value from apps.json `env` for that game only.
     </tr>
 </table>
 
+### virtual_display_steam
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            What Nova does when a Steam game is launched on a virtual display while Steam is already
+            open on another display, normally the desktop on `:0` (Nova). Steam runs once per user:
+            `steam steam://rungameid/N` started for `:20` only passes the request to the Steam that is
+            already running, and that Steam opens the game on its own display, so the stream shows
+            an empty desktop while the game appears on the host's monitor. Steam has no option to run a
+            second copy or to open one game on another display, so something has to give:
+            <ul>
+              <li>`restart` closes Steam on the desktop with `steam -shutdown` (it saves and syncs as
+                usual) and lets the launch start it again on the virtual display. Nova refuses the
+                launch instead, with a message, while a Steam game is still running on the desktop,
+                and when Steam takes longer than 20 seconds to close. When the app ends, Nova closes
+                that Steam and starts it on the desktop again with `steam -silent` (in its own
+                systemd scope, so restarting Nova doesn't close it). The cost: Steam restarts twice,
+                which takes a few seconds each way, and its window is on the virtual display, not the
+                desktop, during the stream.</li>
+              <li>`refuse` doesn't start the game; the client shows "Steam is open on the host's
+                screen... Close Steam on the host and try again." Nothing on the host changes.</li>
+              <li>`desktop` starts it anyway, as before: the game opens on the host's screen, and the
+                log says why.</li>
+            </ul>
+            Nova only acts when Steam belongs to the user Nova runs as and its `DISPLAY` is not the
+            virtual display's; a Steam already running on the virtual display, or none at all, needs
+            nothing. An app can override this with `"nova-vd-steam": "restart"`, `"refuse"` or
+            `"desktop"` in apps.json (the app editor shows the choice for Steam commands).
+            @note{Applies to Linux only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            virtual_display_steam = restart
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_steam = refuse
+            @endcode</td>
+    </tr>
+    <tr>
+        <td rowspan="3">Choices</td>
+        <td>restart</td>
+        <td>Move Steam to the virtual display for the stream, then back.</td>
+    </tr>
+    <tr>
+        <td>refuse</td>
+        <td>Don't start the game; tell the client to close Steam on the host first.</td>
+    </tr>
+    <tr>
+        <td>desktop</td>
+        <td>Start it anyway; the game opens where Steam already runs.</td>
+    </tr>
+</table>
+
 ### virtual_display_linger
 
 <table>

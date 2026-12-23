@@ -45,7 +45,7 @@ import EnvVarsReference from './EnvVarsReference.vue'
 import FileBrowserDialog from './FileBrowserDialog.vue'
 import CoverFinderDialog from './CoverFinderDialog.vue'
 import { fetchJson, postJson } from '../../api'
-import { PERF_GAMEPADS, PERF_LIMITS, buildPayload, formFromApp, formsDiffer, newAppForm, perfLauncher, validateForm } from './appForm'
+import { PERF_GAMEPADS, PERF_LIMITS, buildPayload, formFromApp, formsDiffer, newAppForm, perfLauncher, runsSteam, validateForm } from './appForm'
 import { applyArtwork, appRunner, appSource, artUrl, candidateUrl, pollJob, searchArtwork } from '../library/libraryApi'
 import { imageToPngBase64, uploadCoverData } from '../library/artworkUpload'
 
@@ -92,6 +92,8 @@ const powerOptions = computed(() => [
 ])
 /** Virtual controller choices for this game. */
 const gamepadOptions = computed(() => PERF_GAMEPADS.map((value) => ({ value, label: t(`nova.apps.perf_gamepad_${value}`) })))
+/** What a Steam launch on a virtual display does while Steam is open on the host ('' = the host setting). */
+const vdSteamOptions = computed(() => ['', 'restart', 'refuse', 'desktop'].map((value) => ({ value, label: t(`nova.apps.vd_steam_${value || 'default'}`) })))
 /** Launch variables (frame limit, FSR, sharpening, overlay) can't reach games Steam or nothing starts. */
 const perfEnvApplies = computed(() => !['steam', 'none'].includes(perfLauncher(form.value)))
 const isNew = computed(() => props.index === -1)
@@ -391,6 +393,8 @@ defineExpose({ isDirty, askDiscard, openArtwork })
                      :error="errors.name ? t(errors.name) : ''" :id="FIELD_IDS.name" required />
         <PathField v-model="form.cmd" :label="t('nova.apps.field_command')" :hint="t('nova.apps.field_command_hint')"
                    @browse="browseField('cmd', 'executable', 'nova.apps.browse_program')" />
+        <NvSelect v-if="platform === 'linux' && runsSteam(form)" v-model="form['nova-vd-steam']" :label="t('nova.apps.field_vd_steam')"
+                  :hint="t('nova.apps.field_vd_steam_hint')" :options="vdSteamOptions" />
         <PathField v-model="form['working-dir']" :label="t('nova.apps.field_working_dir')" :hint="t('nova.apps.field_working_dir_hint')"
                    @browse="browseField('working-dir', 'directory', 'nova.apps.browse_folder')" />
       </section>
