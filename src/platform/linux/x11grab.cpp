@@ -70,6 +70,8 @@ namespace platf {
     _FN(CloseDisplay, int, (Display * display));
     _FN(Free, int, (void *data));
     _FN(InitThreads, Status, (void) );
+    _FN(SetIOErrorHandler, XIOErrorHandler, (XIOErrorHandler handler));
+    _FN(SetIOErrorExitHandler, void, (Display * display, XIOErrorExitHandler handler, void *user_data));
 
     namespace rr {
       _FN(GetScreenResources, XRRScreenResources *, (Display * dpy, Window window));
@@ -168,6 +170,8 @@ namespace platf {
         {(dyn::apiproc *) &Free, "XFree"},
         {(dyn::apiproc *) &CloseDisplay, "XCloseDisplay"},
         {(dyn::apiproc *) &InitThreads, "XInitThreads"},
+        {(dyn::apiproc *) &SetIOErrorHandler, "XSetIOErrorHandler"},
+        {(dyn::apiproc *) &SetIOErrorExitHandler, "XSetIOErrorExitHandler"},
       };
 
       if (dyn::load(handle, funcs)) {
@@ -176,6 +180,28 @@ namespace platf {
 
       funcs_loaded = true;
       return 0;
+    }
+
+    /**
+     * @brief Open Nova's own `$DISPLAY`, without letting Xlib end Nova when that X server goes away.
+     *
+     * Xlib exits the process from two places when a connection breaks: the process-wide error handler
+     * and then the display's own exit handler. With both replaced, calls on the display just fail.
+     *
+     * @return The display, or null when it cannot be opened.
+     */
+    static Display *open_display() {
+      // Set every time: a toolkit in this process may have installed its own handler since.
+      SetIOErrorHandler([](Display *) {
+        return 0;
+      });
+      auto *display = OpenDisplay(nullptr);
+      if (display) {
+        SetIOErrorExitHandler(display, [](Display *, void *) {
+          BOOST_LOG(warning) << "Lost the connection to the X server"sv;
+        }, nullptr);
+      }
+      return display;
     }
   }  // namespace x11
 
@@ -482,7 +508,7 @@ namespace platf {
      * @param mem_type Requested memory path for the capture backend.
      */
     x11_attr_t(mem_type_e mem_type):
-        xdisplay {x11::OpenDisplay(nullptr)},
+        xdisplay {x11::open_display()},
         xwindow {},
         xattr {},
         mem_type {mem_type} {
@@ -491,6 +517,7 @@ namespace platf {
 
     /**
      * @brief Open the X11 display and cache capture window attributes.
+     * @details Fails when RandR cannot report the screen resources or the matched output's CRTC, so the caller can retry.
      *
      * @param display_name Display name.
      * @param config Configuration values to apply.
@@ -515,6 +542,10 @@ namespace platf {
       }
 
       screen_res_t screenr {x11::rr::GetScreenResources(xdisplay.get(), xwindow)};
+      if (!screenr) {
+        BOOST_LOG(error) << "Could not query X screen resources"sv;
+        return -1;
+      }
       int output = screenr->noutput;
 
       output_info_t result;
@@ -535,6 +566,11 @@ namespace platf {
 
       if (result_found && result->crtc) {
         crtc_info_t crt_info {x11::rr::GetCrtcInfo(xdisplay.get(), screenr.get(), result->crtc)};
+        if (!crt_info) {
+          BOOST_LOG(error) << "Could not query CRTC info for display ["sv << display_name << ']';
+          return -1;
+        }
+
         BOOST_LOG(info)
           << "Streaming display: "sv << result->name << " with res "sv << crt_info->width << 'x' << crt_info->height << " offset by "sv << crt_info->x << 'x' << crt_info->y;
 
@@ -718,7 +754,7 @@ namespace platf {
      */
     shm_attr_t(mem_type_e mem_type):
         x11_attr_t(mem_type),
-        shm_xdisplay {x11::OpenDisplay(nullptr)} {
+        shm_xdisplay {x11::open_display()} {
       refresh_task_id = task_pool.pushDelayed(&shm_attr_t::delayed_refresh, 2s, this).task_id;
     }
 
@@ -837,7 +873,7 @@ namespace platf {
         return 1;
       }
 
-      shm_xdisplay.reset(x11::OpenDisplay(nullptr));
+      shm_xdisplay.reset(x11::open_display());
       xcb.reset(xcb::connect(nullptr, nullptr));
       if (xcb::connection_has_error(xcb.get())) {
         return -1;
@@ -925,6 +961,7 @@ namespace platf {
 
   /**
    * @brief Enumerate display names accepted by the X11 backend.
+   * @details Retries the RandR screen resources query for up to about a second before giving up.
    *
    * @return X11 display names, or an empty list when X11 probing fails.
    */
@@ -937,13 +974,25 @@ namespace platf {
 
     BOOST_LOG(info) << "Detecting displays"sv;
 
-    x11::xdisplay_t xdisplay {x11::OpenDisplay(nullptr)};
+    x11::xdisplay_t xdisplay {x11::open_display()};
     if (!xdisplay) {
       return {};
     }
 
     auto xwindow = DefaultRootWindow(xdisplay.get());
     screen_res_t screenr {x11::rr::GetScreenResources(xdisplay.get(), xwindow)};
+
+    int retries = 4;
+    while (!screenr && retries > 0) {
+      --retries;
+      std::this_thread::sleep_for(200ms);
+      screenr.reset(x11::rr::GetScreenResources(xdisplay.get(), xwindow));
+    }
+
+    if (!screenr) {
+      BOOST_LOG(error) << "Could not query X screen resources"sv;
+      return {};
+    }
     int output = screenr->noutput;
 
     std::vector<std::string> names;
@@ -974,7 +1023,7 @@ namespace platf {
       return {};
     }
 
-    x11::xdisplay_t xdisplay {x11::OpenDisplay(nullptr)};
+    x11::xdisplay_t xdisplay {x11::open_display()};
     if (!xdisplay) {
       return {};
     }
@@ -1070,7 +1119,7 @@ namespace platf {
 
       cursor_t cursor;
 
-      cursor.ctx.reset((cursor_ctx_t::pointer) x11::OpenDisplay(nullptr));
+      cursor.ctx.reset((cursor_ctx_t::pointer) x11::open_display());
 
       return cursor;
     }
@@ -1079,6 +1128,10 @@ namespace platf {
       auto display = (xdisplay_t::pointer) ctx.get();
 
       xcursor_t xcursor = fix::GetCursorImage(display);
+      if (!xcursor) {
+        img.data = nullptr;  // the X server is gone or refused: no cursor this time
+        return;
+      }
 
       if (img.serial != xcursor->cursor_serial) {
         auto buf_size = xcursor->width * xcursor->height * sizeof(int);
@@ -1110,7 +1163,7 @@ namespace platf {
      * @brief Open and initialize the display connection used for capture.
      */
     xdisplay_t make_display() {
-      return OpenDisplay(nullptr);
+      return open_display();
     }
 
     /**
@@ -1128,5 +1181,74 @@ namespace platf {
     void freeCursorCtx(cursor_ctx_t::pointer ctx) {
       CloseDisplay((xdisplay_t::pointer) ctx);
     }
+
+#ifdef SUNSHINE_TESTS
+    namespace {
+      /**
+       * @brief Saved RandR entry points and failure-injection state.
+       */
+      struct randr_test_state_t {
+        int screen_resources_failures_left = 0;  ///< Queries still to fail; negative means all queries.
+        rr::GetScreenResources_fn get_screen_resources = nullptr;  ///< Original screen-resources entry point.
+        rr::GetCrtcInfo_fn get_crtc_info = nullptr;  ///< Original CRTC-info entry point.
+      };
+
+      /**
+       * @brief Access the shared RandR failure-injection state.
+       *
+       * @return Mutable failure-injection state.
+       */
+      randr_test_state_t &randr_test_state() {
+        static randr_test_state_t state;
+        return state;
+      }
+
+      /**
+       * @brief Inject a screen-resources failure or forward to the original query.
+       *
+       * @param dpy X11 display connection.
+       * @param window Window whose screen resources are requested.
+       * @return Null for an injected failure or missing entry point; otherwise the RandR result.
+       */
+      XRRScreenResources *get_screen_resources_for_testing(Display *dpy, Window window) {
+        auto &state = randr_test_state();
+        if (state.screen_resources_failures_left != 0 || !state.get_screen_resources) {
+          if (state.screen_resources_failures_left > 0) {
+            --state.screen_resources_failures_left;
+          }
+          return nullptr;
+        }
+
+        return state.get_screen_resources(dpy, window);
+      }
+
+      /**
+       * @brief Simulate a failed CRTC query.
+       *
+       * @return Null for every CRTC query.
+       */
+      XRRCrtcInfo *get_crtc_info_for_testing(Display *, XRRScreenResources *, RRCrtc) {
+        return nullptr;
+      }
+    }  // namespace
+
+    int fail_randr_for_testing(int screen_resources_failures, bool fail_crtc_info) {
+      if (rr::init()) {
+        return -1;
+      }
+
+      auto &state = randr_test_state();
+      if (!state.get_screen_resources) {
+        state.get_screen_resources = rr::GetScreenResources;
+        state.get_crtc_info = rr::GetCrtcInfo;
+      }
+
+      state.screen_resources_failures_left = screen_resources_failures;
+      rr::GetScreenResources = &get_screen_resources_for_testing;
+      rr::GetCrtcInfo = fail_crtc_info ? &get_crtc_info_for_testing : state.get_crtc_info;
+
+      return 0;
+    }
+#endif
   }  // namespace x11
 }  // namespace platf

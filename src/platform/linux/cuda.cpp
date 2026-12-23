@@ -6,6 +6,7 @@
 #include <bitset>
 #include <fcntl.h>
 #include <filesystem>
+#include <mutex>
 #include <thread>
 
 // lib includes
@@ -88,19 +89,30 @@ namespace cuda {
 
   static cdf_t cdf;
 
-  inline static int check(CUresult result, const std::string_view &sv) {
+  /**
+   * @brief Log a failed CUDA call. Looking up its text may fail too, so only valid text is used.
+   */
+  inline static int check(const CudaFunctions &functions, CUresult result, const std::string_view &sv) {
     if (result != CUDA_SUCCESS) {
-      const char *name;
-      const char *description;
+      const char *name = nullptr;
+      const char *description = nullptr;
 
-      cdf->cuGetErrorName(result, &name);
-      cdf->cuGetErrorString(result, &description);
+      if (functions.cuGetErrorName(result, &name) != CUDA_SUCCESS || !name) {
+        name = "Unknown CUDA error";
+      }
+      if (functions.cuGetErrorString(result, &description) != CUDA_SUCCESS || !description) {
+        description = "No error description available";
+      }
 
-      BOOST_LOG(error) << sv << name << ':' << description;
+      BOOST_LOG(error) << sv << name << " (" << static_cast<int>(result) << "): " << description;
       return -1;
     }
 
     return 0;
+  }
+
+  inline static int check(CUresult result, const std::string_view &sv) {
+    return check(*cdf, result, sv);
   }
 
   /**
@@ -165,19 +177,44 @@ namespace cuda {
   }
 
   /**
-   * @brief Map CUDA graphics resources for use as an image.
+   * @brief Load a CUDA function table unless it is already loaded, and initialize CUDA through it.
+   *
+   * @param table Table to load.
+   * @param load Function that fills the table, returning 0 on success.
+   * @return 0 on success, -1 on failure.
+   */
+  int init(CudaFunctions **table, const function_table_loader_t &load) {
+    // Load the table only once: running streams call through it on every frame, and reloading empties
+    // it first. The mutex stops streams that start at the same time from loading it concurrently.
+    static std::mutex load_mutex;
+    std::scoped_lock lock {load_mutex};
+
+    if (*table == nullptr) {
+      if (auto status = load(table)) {
+        BOOST_LOG(error) << "Couldn't load cuda: "sv << status;
+
+        return -1;
+      }
+    }
+
+    if (check(**table, (*table)->cuInit(0), "Couldn't initialize cuda: "sv)) {
+      return -1;
+    }
+
+    return 0;
+  }
+
+  /**
+   * @brief Load the CUDA driver library the first time, and initialize CUDA.
    *
    * @return 0 on success; nonzero or negative platform status on failure.
    */
   int init() {
-    auto status = cuda_load_functions(&cdf, nullptr);
-    if (status) {
-      BOOST_LOG(error) << "Couldn't load cuda: "sv << status;
-
+    if (init(&cdf, [](CudaFunctions **table) {
+          return cuda_load_functions(table, nullptr);
+        })) {
       return -1;
     }
-
-    CU_CHECK(cdf->cuInit(0), "Couldn't initialize cuda");
 
     // FFmpeg NVENC shares the primary context and refuses one that is already active with flags
     // other than blocking sync. The native encoder and the CUDA runtime would otherwise activate it
@@ -896,7 +933,7 @@ namespace cuda {
           BOOST_LOG(debug) << "NvFBC: session handle on virtual display "sv << target->display;
         }
         if (status) {
-          BOOST_LOG(error) << "Failed to create session: "sv << handle.last_error();
+          BOOST_LOG(error) << "Failed to create session: NvFBC status "sv << status;
 
           return std::nullopt;
         }
@@ -997,10 +1034,12 @@ namespace cuda {
         NVFBC_DESTROY_HANDLE_PARAMS params {NVFBC_DESTROY_HANDLE_PARAMS_VER};
 
         ctx_t ctx {handle};
-        if (func.nvFBCDestroyHandle(handle, &params)) {
-          BOOST_LOG(error) << "Couldn't destroy session handle: "sv << func.nvFBCGetLastErrorStr(handle);
-        } else {
-          ctx.bound = false;  // destroying the handle released its context; releasing again only logs an error
+        // Destroying the handle releases its context too, and nothing may use the handle afterwards,
+        // not even to ask why it failed.
+        const auto status = func.nvFBCDestroyHandle(handle, &params);
+        ctx.bound = false;
+        if (status) {
+          BOOST_LOG(error) << "Couldn't destroy session handle: NvFBC status "sv << status;
         }
 
         handle_flags[SESSION_HANDLE] = false;
