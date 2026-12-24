@@ -70,7 +70,7 @@ namespace {
       o.run = [this](const std::vector<std::string> &argv, const vd::env_list_t &env) {
         runs.push_back(join(argv));
         run_envs.push_back(env);
-        return argv[0] == "/usr/bin/xrandr" && xrandr_fails ? 1 : 0;
+        return (argv[0] == "/usr/bin/xrandr" && xrandr_fails) || (argv[0] == "/usr/bin/wlr-randr" && wlr_randr_fails) ? 1 : 0;
       };
       o.alive = [this](long pid) {
         return alive.contains(pid);
@@ -96,6 +96,12 @@ namespace {
       o.xorg_path = []() {
         return std::string {"/usr/lib/xorg/Xorg"};
       };
+      o.missing_compositor = [this]() {
+        return missing;
+      };
+      o.render_node = [this]() {
+        return render_node;
+      };
       o.sleep_ms = [](int) {
       };
       return o;
@@ -107,6 +113,9 @@ namespace {
     std::map<long, std::string> cmdlines;
     std::set<int> taken;
     std::string bus_id = "PCI:8:0:0";
+    std::string missing;  ///< Packages the compositor display lacks.
+    std::string render_node = "/dev/dri/renderD128";
+    bool wlr_randr_fails = false;
     bool server_fails = false;
     bool xrandr_fails = false;
     std::vector<std::string> server_argv;
@@ -272,14 +281,90 @@ TEST_F(VirtualDisplayTest, FailedServerKeepsItsLogAndLeavesNothingRunning) {
   EXPECT_NE(read_file(dir / "Xorg.failed.log").find("no screens found"), std::string::npos);
 }
 
-TEST_F(VirtualDisplayTest, RefusesWithoutAnNvidiaGpuOrASize) {
+TEST_F(VirtualDisplayTest, RefusesWithAReasonWhenNothingCanDrawIt) {
   sys.bus_id.clear();
+  sys.missing = "labwc wlr-randr";
   auto server = make();
   EXPECT_FALSE(server.start({1920, 1080, 60}));
   EXPECT_TRUE(sys.server_argv.empty());
+  EXPECT_NE(server.last_error().find("labwc wlr-randr"), std::string::npos) << "names what to install";
+  sys.missing.clear();
+  sys.render_node.clear();
+  EXPECT_FALSE(server.start({1920, 1080, 60}));
+  EXPECT_TRUE(sys.server_argv.empty());
+  EXPECT_NE(server.last_error().find("graphics card"), std::string::npos);
   sys.bus_id = "PCI:8:0:0";
   EXPECT_FALSE(server.start({0, 1080, 60}));
   EXPECT_TRUE(sys.server_argv.empty());
+}
+
+TEST_F(VirtualDisplayTest, WithoutNvidiaACompositorHoldsTheDisplay) {
+  sys.bus_id.clear();
+  auto server = make();
+  const auto target = server.start({2340, 1080, 120});
+  ASSERT_TRUE(target);
+  const auto state = dir / "X20";
+  EXPECT_EQ(target->display, ":20");
+  EXPECT_EQ(target->wayland_socket, (state / "run" / "wayland-0").string());
+  EXPECT_EQ(read_file(target->xauthority), vd::xauth_entry(20, std::string(32, 'a')));
+
+  EXPECT_EQ(join(sys.server_argv), "/bin/sh " + (state / "start.sh").string());
+  EXPECT_EQ(env_value(sys.server_env, "WLR_BACKENDS"), "headless,libinput");
+  EXPECT_EQ(env_value(sys.server_env, "WLR_RENDER_DRM_DEVICE"), "/dev/dri/renderD128");
+  EXPECT_EQ(env_value(sys.server_env, "XDG_RUNTIME_DIR"), (state / "run").string()) << "never the desktop's own runtime directory";
+  EXPECT_EQ(env_value(sys.server_env, "LABWC_UPDATE_ACTIVATION_ENV"), "0");
+  EXPECT_NE(env_value(sys.server_env, "LD_PRELOAD").find("libnova-seat.so"), std::string::npos) << "input comes from seat-nova only";
+  EXPECT_EQ(fs::status(state / "run").permissions() & fs::perms::all, fs::perms::owner_all);
+
+  const auto screen = read_file(state / "screen.sh");
+  EXPECT_NE(screen.find("--output HEADLESS-1 --custom-mode 2340x1080@120Hz"), std::string::npos);
+  EXPECT_NE(screen.find("Xwayland :20 -geometry 2340x1080 -auth '" + target->xauthority + "' -nolisten tcp"), std::string::npos);
+  EXPECT_EQ(screen.find(std::string(32, 'a')), std::string::npos) << "the cookie stays in its file";
+  EXPECT_TRUE(screen.starts_with("unset LD_PRELOAD\n")) << "only the compositor needs the seat library";
+  EXPECT_NE(read_file(state / "start.sh").find("-displayfd 3"), std::string::npos);
+  EXPECT_TRUE(sys.runs.empty()) << "the mode is set before the X server starts";
+
+  EXPECT_EQ(env_value(sys.wm_env, "DISPLAY"), ":20");
+  EXPECT_EQ(env_value(sys.wm_env, "GDK_BACKEND"), "x11");
+}
+
+TEST_F(VirtualDisplayTest, ACompositorDisplayFollowsSizeAndRate) {
+  sys.bus_id.clear();
+  auto server = make("");
+  const auto target = server.start({1920, 1080, 60});
+  ASSERT_TRUE(target);
+  EXPECT_TRUE(server.resize({1080, 2400, 120}));
+  EXPECT_EQ(sys.runs.back(), "/usr/bin/wlr-randr --output HEADLESS-1 --custom-mode 1080x2400@120Hz");
+  EXPECT_EQ(env_value(sys.run_envs.back(), "WAYLAND_DISPLAY"), target->wayland_socket);
+  EXPECT_TRUE(server.resize({1080, 2400, 60})) << "a new rate alone counts too";
+  EXPECT_EQ(sys.runs.size(), 2u);
+  EXPECT_TRUE(server.resize({1080, 2400, 60}));
+  EXPECT_EQ(sys.runs.size(), 2u) << "nothing changed";
+  sys.wlr_randr_fails = true;
+  EXPECT_FALSE(server.resize({1280, 720, 60}));
+}
+
+TEST_F(VirtualDisplayTest, RecoveryFindsALeftoverCompositor) {
+  sys.bus_id.clear();
+  {
+    auto crashed = make("");
+    ASSERT_TRUE(crashed.start({1920, 1080, 60}));
+  }
+  // The start script has become labwc by now.
+  sys.cmdlines[1000] = "/usr/bin/labwc -C " + (dir / "X20" / "labwc").string() + " -S /bin/sh";
+  auto restarted = make("");
+  EXPECT_TRUE(restarted.recover());
+  EXPECT_FALSE(sys.alive.contains(1000));
+}
+
+TEST(VirtualDisplayHelpers, CompositorHelpers) {
+  EXPECT_EQ(vd::output_mode({1280, 720, 0}), "1280x720@60Hz");
+  EXPECT_EQ(vd::shell_quote("/home/o'neil/x y"), "'/home/o'\\''neil/x y'");
+  EXPECT_TRUE(vd::socket_path_fits("/run/wayland-0"));
+  EXPECT_FALSE(vd::socket_path_fits(std::string(108, 'x')));
+  const auto rc = vd::render_compositor_rc();
+  EXPECT_EQ(rc.find("<default"), std::string::npos) << "labwc's own shortcuts must stay off";
+  EXPECT_NE(rc.find("Maximize"), std::string::npos);
 }
 
 TEST_F(VirtualDisplayTest, ADeadServerIsNeverReused) {

@@ -26,6 +26,7 @@
 
 // local includes
 #include "logging.h"
+#include "platform/common.h"
 #include "virtual_display.h"
 
 #ifndef _WIN32
@@ -37,6 +38,17 @@ namespace fs = std::filesystem;
 
 namespace virtual_display {
   namespace {
+    constexpr auto LABWC = "/usr/bin/labwc";
+    constexpr auto XWAYLAND = "/usr/bin/Xwayland";
+    constexpr auto WLR_RANDR = "/usr/bin/wlr-randr";
+    constexpr auto COMPOSITOR_OUTPUT = "HEADLESS-1";  ///< wlroots' name for the first headless output.
+    constexpr auto COMPOSITOR_SOCKET = "wayland-0";  ///< The first socket name in an empty runtime directory.
+
+    /**
+     * @brief The PC's own desktop may be a Wayland one, and toolkits that prefer Wayland would open there.
+     */
+    const env_list_t x11_only {{"XDG_SESSION_TYPE", "x11"}, {"GDK_BACKEND", "x11"}, {"QT_QPA_PLATFORM", "xcb"}};
+
     constexpr int SIG_TERM = 15;  ///< SIGTERM (spelled out so the portable code builds everywhere).
     constexpr int SIG_KILL = 9;  ///< SIGKILL.
 
@@ -395,6 +407,21 @@ namespace virtual_display {
     };
     ops.cookie = real_cookie;
     ops.gpu_bus_id = real_gpu_bus_id;
+    ops.missing_compositor = []() {
+      std::error_code ec;
+      std::string missing;
+      for (const auto &[path, package] : std::initializer_list<std::pair<const char *, const char *>> {{LABWC, "labwc"}, {XWAYLAND, "xwayland"}, {WLR_RANDR, "wlr-randr"}}) {
+        if (!fs::exists(path, ec)) {
+          missing += (missing.empty() ? "" : " ") + std::string {package};
+        }
+      }
+      return missing;
+    };
+    ops.render_node = []() -> std::string {
+      std::error_code ec;
+      const auto node = platf::resolve_render_device();
+      return fs::exists(node, ec) ? node : std::string {};
+    };
     ops.xorg_path = []() -> std::string {
       std::error_code ec;
       // Not /usr/bin/Xorg: that is the setuid wrapper, which refuses non-console users.
@@ -433,6 +460,12 @@ namespace virtual_display {
       return std::string {};
     };
     ops.xorg_path = []() {
+      return std::string {};
+    };
+    ops.missing_compositor = []() {
+      return std::string {};
+    };
+    ops.render_node = []() {
       return std::string {};
     };
 #endif
@@ -545,6 +578,42 @@ namespace virtual_display {
     return out.str();
   }
 
+  bool socket_path_fits(const fs::path &path) {
+    return path.string().size() < 108;
+  }
+
+  std::string shell_quote(const std::string_view text) {
+    std::string out = "'";
+    for (const char c : text) {
+      if (c == '\'') {
+        out += "'\\''";
+      } else {
+        out += c;
+      }
+    }
+    return out + "'";
+  }
+
+  std::string output_mode(const mode_t &mode) {
+    return std::to_string(mode.width) + 'x' + std::to_string(mode.height) + '@' + std::to_string(mode.fps > 0 ? mode.fps : 60) + "Hz";
+  }
+
+  std::string render_compositor_rc() {
+    // One binding of each kind that does nothing: without any, labwc loads its defaults and would take
+    // Alt+Tab, Alt+F4 or Alt+drag away from the app.
+    return R"(<?xml version="1.0"?>
+<!-- Written by Nova for one Virtual display session; removed when the session ends. -->
+<labwc_config>
+  <core><decoration>server</decoration><gap>0</gap></core>
+  <keyboard><keybind key="W-C-A-S-F12"><action name="None"/></keybind></keyboard>
+  <mouse><context name="Root"><mousebind button="Left" action="Press"><action name="None"/></mousebind></context></mouse>
+  <windowRules>
+    <windowRule identifier="*" serverDecoration="no" skipTaskbar="yes"><action name="Maximize"/></windowRule>
+  </windowRules>
+</labwc_config>
+)";
+  }
+
   int pick_display_number(const ops_t &ops, int first) {
     for (int n = std::max(first, 1); n < 100; ++n) {
       if (!ops.display_taken(n)) {
@@ -564,6 +633,9 @@ namespace virtual_display {
   env_list_t x_server_t::display_env() const {
     env_list_t env {{"DISPLAY", target_->display}, {"XAUTHORITY", target_->xauthority}, {"WAYLAND_DISPLAY", ""}};
     env.emplace_back("NOVA_VD_DIR", (state_dir_ / ("X" + std::to_string(number_))).string());
+    if (!target_->wayland_socket.empty()) {
+      env.insert(env.end(), x11_only.begin(), x11_only.end());
+    }
     env.insert(env.end(), wm_env_.begin(), wm_env_.end());
     return env;
   }
@@ -616,13 +688,17 @@ namespace virtual_display {
     out << "display=" << number_ << '\n'
         << "server=" << server_pid_ << '\n'
         << "wm=" << wm_pid_ << '\n'
-        << "wm_cmd=" << wm_ << '\n';
+        << "wm_cmd=" << wm_ << '\n'
+        << "match=" << match_ << '\n';
   }
 
   bool x_server_t::set_screen_size(const mode_t &mode) {
-    const env_list_t env {{"DISPLAY", target_->display}, {"XAUTHORITY", target_->xauthority}};
     const auto size = std::to_string(mode.width) + 'x' + std::to_string(mode.height);
-    if (ops_.run({"/usr/bin/xrandr", "--fb", size}, env) != 0) {
+    // The compositor resizes its output, and the X server that fills it follows.
+    const int result = target_->wayland_socket.empty() ?
+                         ops_.run({"/usr/bin/xrandr", "--fb", size}, {{"DISPLAY", target_->display}, {"XAUTHORITY", target_->xauthority}}) :
+                         ops_.run({WLR_RANDR, "--output", COMPOSITOR_OUTPUT, "--custom-mode", output_mode(mode)}, {{"WAYLAND_DISPLAY", target_->wayland_socket}});
+    if (result != 0) {
       BOOST_LOG(error) << "Virtual display: couldn't set "sv << target_->display << " to "sv << size;
       return false;
     }
@@ -630,6 +706,101 @@ namespace virtual_display {
     target_->height = mode.height;
     target_->fps = mode.fps;
     return true;
+  }
+
+  std::optional<target_t> x_server_t::fail(std::string reason) {
+    BOOST_LOG(error) << "Virtual display: "sv << reason;
+    last_error_ = std::move(reason);
+    return std::nullopt;
+  }
+
+  const std::string &x_server_t::last_error() const {
+    return last_error_;
+  }
+
+  long x_server_t::spawn_xorg(const fs::path &dir, const mode_t &mode, const std::string &xorg, const std::string &bus_id) {
+    std::error_code ec;
+    const auto conf = dir / "xorg.conf";
+    const auto log = dir / "Xorg.log";
+    fs::create_directories(dir / "conf.d", ec);
+    std::ofstream {conf} << render_xorg_conf(bus_id, mode.width, mode.height);
+    const std::vector<std::string> argv {
+      xorg,
+      ":" + std::to_string(number_),
+      "-seat",
+      "seat-nova",
+      "-config",
+      conf.string(),
+      "-configdir",
+      (dir / "conf.d").string(),
+      "-logfile",
+      log.string(),
+      "-auth",
+      (dir / "xauthority").string(),
+      "-nolisten",
+      "tcp",
+      "-noreset",
+      "-novtswitch",
+      "-s",
+      "0",
+    };
+    match_ = ":" + std::to_string(number_) + " -seat seat-nova";
+    BOOST_LOG(info) << "Virtual display: starting ["sv << join(argv) << ']';
+    return ops_.spawn_server(argv, {{"DISPLAY", ""}}, log, 5000);
+  }
+
+  long x_server_t::spawn_compositor(const fs::path &dir, const mode_t &mode, const std::string &render_node) {
+    std::error_code ec;
+    const auto runtime = dir / "run";
+    const auto settings = dir / "labwc";
+    if (!socket_path_fits(runtime / COMPOSITOR_SOCKET)) {
+      BOOST_LOG(error) << "Virtual display: ["sv << runtime.string() << "] is too long for a socket"sv;
+      return -1;
+    }
+    for (const auto &path : {runtime, settings}) {
+      fs::create_directories(path, ec);
+      fs::permissions(path, fs::perms::owner_all, ec);
+    }
+    std::ofstream {settings / "rc.xml"} << render_compositor_rc();
+
+    // labwc runs this once its output exists and ends with it, so either one failing ends both. The X
+    // server reports its display number on descriptor 3 ("$@" is -displayfd 3), which labwc passes on.
+    // DISPLAY is the X display labwc reserves for itself.
+    std::ofstream {dir / "screen.sh"} << "unset LD_PRELOAD\n"
+                                      << "echo \"$DISPLAY\" > " << shell_quote((dir / "spare-display").string()) << '\n'
+                                      << WLR_RANDR << " --output " << COMPOSITOR_OUTPUT << " --custom-mode " << output_mode(mode) << " || exit 1\n"
+                                      << "exec " << XWAYLAND << " :" << number_ << " -geometry " << mode.width << 'x' << mode.height
+                                      << " -auth " << shell_quote((dir / "xauthority").string()) << " -nolisten tcp -noreset -s 0 \"$@\"\n";
+    std::ofstream {dir / "start.sh"} << "exec " << LABWC << " -C " << shell_quote(settings.string()) << " -S "
+                                     << shell_quote("/bin/sh " + shell_quote((dir / "screen.sh").string()) + " -displayfd 3") << '\n';
+
+    const env_list_t env {
+      {"DISPLAY", ""},
+      {"WAYLAND_DISPLAY", ""},
+      {"XDG_RUNTIME_DIR", runtime.string()},
+      {"LABWC_UPDATE_ACTIVATION_ENV", "0"},  // never touch the desktop session's D-Bus and systemd environment
+      {"WLR_BACKENDS", "headless,libinput"},
+      {"WLR_HEADLESS_OUTPUTS", "1"},
+      {"WLR_LIBINPUT_NO_DEVICES", "1"},  // Nova's input devices come and go with the stream
+      {"WLR_RENDERER", "gles2"},
+      {"WLR_RENDER_DRM_DEVICE", render_node},
+      {"WLR_XWAYLAND", "/bin/false"},  // its reserved X display never starts a server
+      {"LIBSEAT_BACKEND", "noop"},
+      {"LD_PRELOAD", NOVA_SEAT_LIB},  // reads input from seat-nova, see src/platform/linux/nova_seat.c
+    };
+    match_ = "labwc -C " + settings.string();
+    BOOST_LOG(info) << "Virtual display: starting labwc with Xwayland :"sv << number_ << " at "sv << output_mode(mode) << " on "sv << render_node;
+    return ops_.spawn_server({"/bin/sh", (dir / "start.sh").string()}, env, dir / "Xorg.log", 8000);
+  }
+
+  std::string not_ready(const ops_t &ops) {
+    if (!ops.gpu_bus_id().empty()) {
+      return ops.xorg_path().empty() ? "The X server is missing. Install xserver-xorg-core (Debian, Ubuntu) or xorg-x11-server-Xorg (Fedora)." : "";
+    }
+    if (const auto missing = ops.missing_compositor(); !missing.empty()) {
+      return "The Virtual display needs these packages on this graphics card: " + missing + '.';
+    }
+    return ops.render_node().empty() ? "No graphics card found that can draw a Virtual display." : "";
   }
 
   std::optional<target_t> x_server_t::start(const mode_t &mode) {
@@ -640,32 +811,27 @@ namespace virtual_display {
       BOOST_LOG(error) << "Virtual display: invalid size "sv << mode.width << 'x' << mode.height;
       return std::nullopt;
     }
+    last_error_.clear();
     const auto xorg = ops_.xorg_path();
-    if (xorg.empty()) {
-      BOOST_LOG(error) << "Virtual display: no Xorg server binary found (install xserver-xorg-core)"sv;
-      return std::nullopt;
-    }
     const auto bus_id = ops_.gpu_bus_id();
-    if (bus_id.empty()) {
-      BOOST_LOG(error) << "Virtual display: no NVIDIA GPU found in /proc/driver/nvidia/gpus; the headless X server needs the NVIDIA driver"sv;
-      return std::nullopt;
+    const bool nvidia = !bus_id.empty();
+    if (auto reason = not_ready(ops_); !reason.empty()) {
+      return fail(std::move(reason));
     }
+    const auto render_node = nvidia ? std::string {} : ops_.render_node();
     const int n = pick_display_number(ops_);
     if (n < 0) {
-      BOOST_LOG(error) << "Virtual display: no free X display number between :20 and :99"sv;
-      return std::nullopt;
+      return fail("No free X display number between :20 and :99.");
     }
 
     std::error_code ec;
     const auto dir = state_dir_ / ("X" + std::to_string(n));
     fs::remove_all(dir, ec);
-    fs::create_directories(dir / "conf.d", ec);
+    fs::create_directories(dir, ec);
     fs::permissions(state_dir_, fs::perms::owner_all, ec);
     fs::permissions(dir, fs::perms::owner_all, ec);
-    const auto conf = dir / "xorg.conf";
     const auto xauth = dir / "xauthority";
     const auto log = dir / "Xorg.log";
-    std::ofstream {conf} << render_xorg_conf(bus_id, mode.width, mode.height);
 
     const auto display = ":" + std::to_string(n);
     const auto cookie = ops_.cookie();
@@ -689,39 +855,22 @@ namespace virtual_display {
     }
 
     number_ = n;
-    const std::vector<std::string> argv {
-      xorg,
-      display,
-      "-seat",
-      "seat-nova",
-      "-config",
-      conf.string(),
-      "-configdir",
-      (dir / "conf.d").string(),
-      "-logfile",
-      log.string(),
-      "-auth",
-      xauth.string(),
-      "-nolisten",
-      "tcp",
-      "-noreset",
-      "-novtswitch",
-      "-s",
-      "0",
-    };
-    BOOST_LOG(info) << "Virtual display: starting ["sv << join(argv) << ']';
     const auto started = std::chrono::steady_clock::now();
-    server_pid_ = ops_.spawn_server(argv, {{"DISPLAY", ""}}, log, 5000);
+    server_pid_ = nvidia ? spawn_xorg(dir, mode, xorg, bus_id) : spawn_compositor(dir, mode, render_node);
     if (server_pid_ < 0) {
       BOOST_LOG(error) << "Virtual display: the X server on "sv << display << " didn't start; see "sv << log.string();
       // Keep the log for diagnosis.
       fs::rename(log, state_dir_ / "Xorg.failed.log", ec);
       fs::remove_all(dir, ec);
       number_ = -1;
-      return std::nullopt;
+      return fail("The screen for the stream didn't start. Its log is " + (state_dir_ / "Xorg.failed.log").string() + '.');
     }
     target_ = target_t {display, xauth.string(), mode.width, mode.height, mode.fps};
     target_->server_pid = server_pid_;
+    if (!nvidia) {
+      target_->wayland_socket = (dir / "run" / COMPOSITOR_SOCKET).string();
+      std::ifstream {dir / "spare-display"} >> target_->spare_display;
+    }
     if (const auto first_word = wm_.substr(0, wm_.find(' ')); fs::path(first_word).filename() == "nova-vd-session") {
       // The session publishes its private D-Bus address there (see vd_app_launch::session_env()).
       target_->session_dir = (dir / "session").string();
@@ -731,7 +880,10 @@ namespace virtual_display {
                     << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms"sv;
 
     // The Virtual line in the config sets the size already; this also covers drivers that round it.
-    set_screen_size(mode);
+    // The compositor got its mode before the X server started.
+    if (nvidia) {
+      set_screen_size(mode);
+    }
 
     if (!wm_.empty()) {
       wm_pid_ = ops_.spawn({"/bin/sh", "-c", "exec " + wm_}, display_env(), dir / "wm.log");
@@ -752,7 +904,8 @@ namespace virtual_display {
       BOOST_LOG(error) << "Virtual display: the X server of "sv << target_->display << " has exited"sv;
       return false;
     }
-    if (target_->width == mode.width && target_->height == mode.height) {
+    // Only a compositor output has a refresh rate of its own to follow.
+    if (target_->width == mode.width && target_->height == mode.height && (target_->wayland_socket.empty() || target_->fps == mode.fps)) {
       target_->fps = mode.fps;
       return true;
     }
@@ -811,6 +964,7 @@ namespace virtual_display {
     long server = -1;
     long wm = -1;
     std::string wm_cmd;
+    std::string match;
     {
       std::ifstream in {marker()};
       std::string line;
@@ -830,6 +984,8 @@ namespace virtual_display {
             wm = std::stol(value);
           } else if (key == "wm_cmd") {
             wm_cmd = value;
+          } else if (key == "match") {
+            match = value;
           }
         } catch (...) {
         }
@@ -837,8 +993,8 @@ namespace virtual_display {
     }
     BOOST_LOG(info) << "Virtual display: cleaning up :"sv << number << " left by the previous run"sv;
     if (number >= 0) {
-      // Only a process that is still that server: "<xorg> :N -seat seat-nova ...".
-      terminate(server, ":" + std::to_string(number) + " -seat seat-nova");
+      // Only a process that is still that server: "<xorg> :N -seat seat-nova ..." or "labwc -C <dir> ...".
+      terminate(server, match.empty() ? ":" + std::to_string(number) + " -seat seat-nova" : match);
       const auto first_word = wm_cmd.substr(0, wm_cmd.find(' '));
       if (!first_word.empty()) {
         terminate(wm, fs::path(first_word).filename().string());
@@ -857,6 +1013,10 @@ namespace virtual_display {
       {"XAUTHORITY", target.xauthority},
       {"NOVA_VIRTUAL_DISPLAY", target.display},
     };
+    if (!target.wayland_socket.empty()) {
+      env.emplace_back("WAYLAND_DISPLAY", "");
+      env.insert(env.end(), x11_only.begin(), x11_only.end());
+    }
     if (!pulse_sink.empty()) {
       env.emplace_back("PULSE_SINK", pulse_sink);
     }
@@ -889,6 +1049,10 @@ namespace virtual_display {
       "DISPLAY",
       "XAUTHORITY",
       "NOVA_VIRTUAL_DISPLAY",
+      "WAYLAND_DISPLAY",
+      "XDG_SESSION_TYPE",
+      "GDK_BACKEND",
+      "QT_QPA_PLATFORM",
       "PULSE_SINK",
       "__GL_SYNC_TO_VBLANK",
       "DXVK_FRAME_RATE",

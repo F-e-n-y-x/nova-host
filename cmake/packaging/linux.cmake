@@ -28,6 +28,7 @@ install(PROGRAMS "${CMAKE_SOURCE_DIR}/tools/display/helpers/nova-drm-vdd"
 # Desktop session on a Virtual display (wallpaper, icons, panel, menu; see src/display_follow.cpp).
 install(PROGRAMS "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/nova-vd-session"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/nova-host")
+install(TARGETS nova-seat LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/nova-host")
 # Root helper for one-click updates (see src/nova_update.h). Only usable through a sudoers rule the
 # owner adds; without it the web UI shows the apt command to run instead.
 install(PROGRAMS "${SUNSHINE_SOURCE_ASSETS_DIR}/linux/misc/nova-install-update"
@@ -245,7 +246,8 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "\
 # acl provides setfacl for 61-nova-host-vd-seat.rules (Virtual display mouse and keyboard).
 # ethtool turns Wake-on-LAN on (81-nova-host-wol.rules, postinst); xclip (X11) and wl-clipboard (Wayland)
 # sync the clipboard. Depends, so both work right after the install.
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "python3, tint2, x11-xserver-utils, imagemagick, dbus-daemon | dbus-bin | dbus")
+# labwc, xwayland and wlr-randr are the Virtual display on Intel and AMD graphics.
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "labwc, xwayland, wlr-randr, python3, tint2, x11-xserver-utils, imagemagick, dbus-daemon | dbus-bin | dbus")
 set(CPACK_DEBIAN_PACKAGE_SUGGESTS "evdi-dkms, libevdi1, nemo")
 set(CPACK_RPM_PACKAGE_REQUIRES "\
             ${CPACK_RPM_PLATFORM_PACKAGE_REQUIRES} \

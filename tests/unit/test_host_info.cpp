@@ -73,6 +73,17 @@ TEST(HostInfoHealthTests, HealthyHostHasNoProblems) {
   EXPECT_EQ(find(checks, "web-ui-exposure"), nullptr);
 }
 
+TEST(HostInfoHealthTests, SaysWhyTheVirtualDisplayCantStart) {
+  auto probes = healthy();
+  EXPECT_EQ(find(host_info::evaluate_health(probes), "virtual-display"), nullptr);
+  probes.virtual_display_problem = "No graphics card found that can draw a Virtual display.";
+  const auto checks = host_info::evaluate_health(probes);
+  const auto *check = find(checks, "virtual-display");
+  ASSERT_NE(check, nullptr);
+  EXPECT_EQ(check->status, host_info::health_status_e::warn);
+  EXPECT_TRUE(check->detail.starts_with(probes.virtual_display_problem));
+}
+
 TEST(HostInfoHealthTests, SoftwareEncoderWarns) {
   auto probes = healthy();
   probes.encoder_name = "software";

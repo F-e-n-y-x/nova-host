@@ -231,6 +231,10 @@ namespace {
       return virtual_display::target_t {":20", "/state/X20/xauthority", request.width, request.height, request.fps};
     }
 
+    std::string error() const override {
+      return fail_start ? "No labwc." : "";
+    }
+
     std::optional<virtual_display::target_t> resize(const display_follow::request_t &request) override {
       log.push_back("resize " + std::to_string(request.width) + "x" + std::to_string(request.height));
       if (fail_resize) {
@@ -418,6 +422,17 @@ TEST_F(DisplayFollowVirtualTest, FailedStartLeavesTheDesktopAlone) {
   EXPECT_TRUE(calls.empty()) << "no fallback resize of the desktop";
   EXPECT_FALSE(controller.virtual_target());
   EXPECT_FALSE(controller.on_last_session_end(script));
+}
+
+TEST_F(DisplayFollowVirtualTest, KeepsTheReasonOfAFailedStartUntilOneWorks) {
+  auto controller = make_virtual();
+  EXPECT_EQ(controller.virtual_error(), "");
+  backend->fail_start = true;
+  controller.on_stream_request("virtual", script, phone("virtual"), false, false, "headless_x");
+  EXPECT_EQ(controller.virtual_error(), "No labwc.");
+  backend->fail_start = false;
+  controller.on_stream_request("virtual", script, phone("virtual"), false, false, "headless_x");
+  EXPECT_EQ(controller.virtual_error(), "");
 }
 
 TEST_F(DisplayFollowVirtualTest, VirtualAfterMirrorPutsTheDesktopBackFirst) {

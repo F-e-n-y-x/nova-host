@@ -35,6 +35,7 @@
 
 // local includes
 #include "config.h"
+#include "display_follow.h"
 #include "host_commands.h"
 #include "host_power.h"
 #include "logging.h"
@@ -526,6 +527,15 @@ namespace host_info {
       checks.push_back(std::move(check));
     }
 
+    if (!probes.virtual_display_problem.empty()) {
+      checks.push_back({
+        .id = "virtual-display",
+        .status = health_status_e::warn,
+        .title = "The Virtual display can't start",
+        .detail = probes.virtual_display_problem + " Until then, devices see this PC's own desktop.",
+      });
+    }
+
     for (const auto &output : probes.outputs) {
       if (probes.app_running || !output.connected || !output.width || !output.mode_width) {
         continue;
@@ -653,6 +663,13 @@ namespace host_info {
       std::error_code ec;
       if (std::filesystem::exists(std::filesystem::path {dir} / "60-sunshine.rules", ec)) {
         probes.udev_rules_installed = true;
+      }
+    }
+
+    if (config::video.display_follow != "off" && config::video.virtual_display == "headless_x") {
+      probes.virtual_display_problem = virtual_display::not_ready(virtual_display::default_ops());
+      if (probes.virtual_display_problem.empty()) {
+        probes.virtual_display_problem = display_follow::virtual_error();
       }
     }
 
@@ -1034,6 +1051,7 @@ namespace host_info {
       }
       if (const auto target = running_virtual_display()) {
         known.push_back(target->display);
+        known.push_back(target->spare_display);
         desktops.push_back({.name = target->display, .kind = "virtual", .width = target->width, .height = target->height, .fps = target->fps});
       }
       for (const auto &other : platf::x11_desktops::others(known)) {
