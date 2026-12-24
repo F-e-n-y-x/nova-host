@@ -3,6 +3,7 @@
  * @brief Definitions for CUDA encoding.
  */
 // standard includes
+#include <algorithm>
 #include <bitset>
 #include <fcntl.h>
 #include <filesystem>
@@ -23,6 +24,7 @@ extern "C" {
 #include "cuda.h"
 #include "graphics.h"
 #include "src/logging.h"
+#include "src/platform/linux/still_frames.h"
 #include "src/utility.h"
 #include "src/video.h"
 #include "src/virtual_display.h"
@@ -1106,7 +1108,9 @@ namespace cuda {
         capture_params.eCaptureType = NVFBC_CAPTURE_SHARED_CUDA;
         capture_params.bDisableAutoModesetRecovery = nv_bool(true);
 
-        capture_params.dwSamplingRateMs = 1000 /* ms */ / config.framerate;
+        // Sample a little faster than the stream: at exactly its rate, some frames find nothing new
+        // (measured at 120 fps: 5 of 360 at 8 ms, none at 6 ms, for the same cost per grab).
+        capture_params.dwSamplingRateMs = std::max(1, 750 /* ms */ / std::max(1, config.framerate));
 
         if (streamedMonitor != -1) {
           auto &output = status_params->outputs[streamedMonitor];
@@ -1275,6 +1279,8 @@ namespace cuda {
           if (status != platf::capture_e::ok) {
             return status;
           }
+          // reinit() may have grabbed the first new frame itself.
+          still_frames.reset();
         }
 
         CUdeviceptr device_ptr;
@@ -1295,6 +1301,12 @@ namespace cuda {
 
           BOOST_LOG(error) << "Couldn't capture nvFramebuffer: "sv << handle.last_error();
           return platf::capture_e::error;
+        }
+
+        // On a still screen the grab returns the same frame again: don't copy, convert and encode it.
+        // (dwCurrentFrame can't tell: driver 580 counts it up on every grab.)
+        if (!still_frames.wanted(info.bIsNewFrame, std::chrono::steady_clock::now())) {
+          return platf::capture_e::timeout;
         }
 
         if (!pull_free_image_cb(img_out)) {
@@ -1365,6 +1377,7 @@ namespace cuda {
       std::chrono::nanoseconds delay;  ///< Delay before the timer task becomes eligible to run.
 
       bool cursor_visible;  ///< Whether the cursor should be included in the capture.
+      platf::still_frames_t still_frames;  ///< Skips repeats of an unchanged screen.
       handle_t handle;  ///< NvFBC capture handle owning the active capture session.
 
       NVFBC_CREATE_CAPTURE_SESSION_PARAMS capture_params;  ///< NvFBC capture-session parameters used for frame grabs.

@@ -2253,7 +2253,7 @@ value from apps.json `env` for that game only.
     <tr>
         <td>Description</td>
         <td colspan="2">
-            Sunshine tries to save bandwidth when content on screen is static or a low framerate. Because many clients expect a constant stream of video frames, a certain amount of duplicate frames are sent when this happens. This setting controls the lowest effective framerate a stream can reach.
+            Sunshine tries to save bandwidth when content on screen is static or a low framerate. Because many clients expect a constant stream of video frames, a certain amount of duplicate frames are sent when this happens. This setting controls the lowest effective framerate a stream can reach. On a still screen Nova only captures and converts a new picture when something changes (and four times a second to be safe); the frames in between are cheap repeats.
         </td>
     </tr>
     <tr>
