@@ -387,6 +387,15 @@ TEST(HostInfoJsonTests, PairAddressesListLanThenTailscale) {
   EXPECT_EQ(json[2]["kind"], "tailscale");
 }
 
+TEST(HostInfoJsonTests, ClientAddressesCarryThePort) {
+  const auto json = host_info::client_addresses_json(48989);
+  ASSERT_TRUE(json.is_array());
+  for (const auto &address : json) {
+    EXPECT_EQ(address["port"], 48989) << json.dump();
+    EXPECT_FALSE(address["address"].get<std::string>().empty());
+  }
+}
+
 TEST(HostInfoPreviewTests, DownscaleKeepsAspectAndAverages) {
   platf::preview_frame_t frame;
   frame.width = 4;

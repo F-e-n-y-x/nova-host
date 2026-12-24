@@ -47,6 +47,7 @@
 #include "host_power.h"
 #include "httpcommon.h"
 #include "library/library.h"
+#include "host_info.h"
 #include "logging.h"
 #include "network.h"
 #include "network_probe.h"
@@ -2361,7 +2362,9 @@ namespace nvhttp {
     if (!nova_require_device(response, request)) {
       return;
     }
-    nova_json(response, SimpleWeb::StatusCode::success_ok, nova_api::capabilities(PROJECT_VERSION, host_features(), permissions_for_request(request)));
+    auto reply = nova_api::capabilities(PROJECT_VERSION, host_features(), permissions_for_request(request));
+    reply["addresses"] = host_info::client_addresses_json(net::map_port(PORT_HTTP));
+    nova_json(response, SimpleWeb::StatusCode::success_ok, reply);
   }
 
   /**
