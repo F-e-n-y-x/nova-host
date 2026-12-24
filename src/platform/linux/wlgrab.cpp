@@ -9,6 +9,7 @@
 #include "cuda.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/platform/linux/still_frames.h"
 #include "src/video.h"
 #include "src/virtual_display.h"
 #include "vaapi.h"
@@ -181,16 +182,25 @@ namespace wl {
      * @return Capture status reported to the streaming pipeline.
      */
     inline platf::capture_e snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor) {
-      auto to = std::chrono::steady_clock::now() + timeout;
+      // A request that timed out before the compositor answered is still running: keep waiting for it.
+      if (dmabuf.status != dmabuf_t::WAITING) {
+        // On a still screen, wait for a change instead of copying the same picture again and again.
+        on_change = copied && !refresh;
+        dmabuf.listen(interface.screencopy_manager, interface.dmabuf_interface, &interface.supported_modifiers, output, cursor, on_change);
+      }
+      auto to = std::chrono::steady_clock::now() + (on_change ? std::min<std::chrono::milliseconds>(timeout, platf::still_frames_t::REFRESH) : timeout);
 
       // Dispatch events until we get a new frame or the timeout expires
-      dmabuf.listen(interface.screencopy_manager, interface.dmabuf_interface, &interface.supported_modifiers, output, cursor);
       do {
         auto remaining_time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(to - std::chrono::steady_clock::now());
         if (remaining_time_ms.count() < 0 || !display.dispatch(remaining_time_ms)) {
+          // Nothing changed: the next request copies the picture anyway, for a device that just joined.
+          refresh = dmabuf.abandon();
           return platf::capture_e::timeout;
         }
       } while (dmabuf.status == dmabuf_t::WAITING);
+      copied = true;
+      refresh = false;
 
       auto current_frame = dmabuf.current_frame;
 
@@ -212,6 +222,9 @@ namespace wl {
     wl::display_t display;  ///< Wayland display connection used for capture.
     interface_t interface;  ///< Wayland registry interfaces required by screencopy.
     dmabuf_t dmabuf;  ///< DMA-BUF feedback and format state advertised by the compositor.
+    bool copied = false;  ///< Whether the compositor has delivered a picture yet.
+    bool refresh = false;  ///< Copy the picture even when it hasn't changed.
+    bool on_change = false;  ///< Whether the running request waits for a change.
 
     wl_output *output;  ///< Wayland output selected for capture.
   };

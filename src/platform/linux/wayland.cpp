@@ -313,8 +313,10 @@ namespace wl {
     zwp_linux_dmabuf_v1 *dmabuf_interface,
     const std::map<std::uint32_t, std::vector<std::uint64_t>> *supported_modifiers,
     wl_output *output,
-    bool blend_cursor
+    bool blend_cursor,
+    bool on_change
   ) {
+    this->on_change = on_change && zwlr_screencopy_manager_v1_get_version(screencopy_manager) >= ZWLR_SCREENCOPY_FRAME_V1_COPY_WITH_DAMAGE_SINCE_VERSION;
     this->dmabuf_interface = dmabuf_interface;
     this->supported_modifiers = supported_modifiers;
     // Reset state
@@ -509,7 +511,24 @@ namespace wl {
 
     // Start the actual copy
     zwp_linux_buffer_params_v1_destroy(params);
-    zwlr_screencopy_frame_v1_copy(frame, buffer);
+    if (self->on_change) {
+      zwlr_screencopy_frame_v1_copy_with_damage(frame, buffer);
+      self->waiting_for_change = frame;
+    } else {
+      zwlr_screencopy_frame_v1_copy(frame, buffer);
+    }
+  }
+
+  bool dmabuf_t::abandon() {
+    if (!waiting_for_change) {
+      return false;
+    }
+    zwlr_screencopy_frame_v1_destroy(waiting_for_change);
+    waiting_for_change = nullptr;
+    cleanup_gbm();
+    get_next_frame()->destroy();
+    status = READY;
+    return true;
   }
 
   // Buffer params failed callback
@@ -536,6 +555,8 @@ namespace wl {
     std::uint32_t tv_sec_lo,
     std::uint32_t tv_nsec
   ) {
+    waiting_for_change = nullptr;
+
     // Frame is ready for use, GBM buffer now contains screen content
     current_frame->destroy();
     current_frame = get_next_frame();
@@ -561,6 +582,7 @@ namespace wl {
   // Failed callback
   void dmabuf_t::failed(zwlr_screencopy_frame_v1 *frame) {
     BOOST_LOG(error) << "[wayland] Frame capture failed"sv;
+    waiting_for_change = nullptr;
 
     // Clean up resources
     cleanup_gbm();

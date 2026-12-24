@@ -14,6 +14,7 @@
 
 // standard includes
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -24,6 +25,9 @@
 #include <regex>
 #include <string>
 #include <thread>
+
+// platform includes
+#include <dlfcn.h>
 
 // local includes
 #include <src/utility.h>
@@ -109,7 +113,104 @@ namespace {
     }
     return (pushed - 1) / secs;
   }
+
+  /**
+   * @brief Count the frames Nova's NvFBC display passes on during `length`.
+   */
+  double frames_per_second(const std::shared_ptr<platf::display_t> &disp, std::chrono::milliseconds length, bool cursor) {
+    int pushed = 0;
+    const auto start = std::chrono::steady_clock::now();
+    auto push = [&](std::shared_ptr<platf::img_t> &&, bool captured) {
+      pushed += captured;
+      return std::chrono::steady_clock::now() - start < length;
+    };
+    auto image = disp->alloc_img();
+    auto pull = [&](std::shared_ptr<platf::img_t> &out) {
+      out = image;
+      return out != nullptr;
+    };
+    const auto status = disp->capture(push, pull, &cursor);
+    return status == platf::capture_e::ok ? pushed / std::chrono::duration<double>(length).count() : -1;
+  }
+
+  /**
+   * @brief Move the pointer of the private test display about 100 times a second until told to stop.
+   *
+   * Uses XWarpPointer on that display only: no input device is created.
+   */
+  void move_pointer(const vd::target_t &t, const std::atomic<bool> &stop) {
+    void *lib = dlopen("libX11.so.6", RTLD_NOW);
+    if (!lib) {
+      return;
+    }
+    auto open = reinterpret_cast<void *(*) (const char *)>(dlsym(lib, "XOpenDisplay"));
+    auto root = reinterpret_cast<unsigned long (*)(void *)>(dlsym(lib, "XDefaultRootWindow"));
+    auto warp = reinterpret_cast<int (*)(void *, unsigned long, unsigned long, int, int, unsigned, unsigned, int, int)>(dlsym(lib, "XWarpPointer"));
+    auto flush = reinterpret_cast<int (*)(void *)>(dlsym(lib, "XFlush"));
+    auto close = reinterpret_cast<int (*)(void *)>(dlsym(lib, "XCloseDisplay"));
+    setenv("XAUTHORITY", t.xauthority.c_str(), 1);
+    if (void *dpy = open(t.display.c_str())) {
+      for (int i = 0; !stop; ++i) {
+        warp(dpy, 0, root(dpy), 0, 0, 0, 0, 200 + (i * 7) % 800, 300);
+        flush(dpy);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      close(dpy);
+    }
+  }
 }  // namespace
+
+TEST(VirtualDisplayLive, StillScreenSendsFewFrames) {
+  const char *live = std::getenv("NOVA_VD_LIVE");
+  if (!live || std::string {live} != "1") {
+    GTEST_SKIP() << "set NOVA_VD_LIVE=1 to start a real headless X server";
+  }
+  vd::x_server_t server {fs::temp_directory_path() / "nova-vd-still", "openbox", vd::default_ops()};
+  auto target = server.start({1920, 1080, 60});
+  ASSERT_TRUE(target);
+  auto stop = util::fail_guard([&]() {
+    vd::set_capture_target(std::nullopt);
+    server.stop();
+  });
+  vd::set_capture_target(*target);
+  ASSERT_EQ(platf::nvfbc_display_names(), (std::vector<std::string> {"0"}));
+  std::this_thread::sleep_for(std::chrono::seconds(2));
+
+  std::ofstream report {fs::temp_directory_path() / "nova-vd-still-report.txt"};
+  auto measure = [&](const std::string &what, bool cursor, int fps) {
+    auto disp = platf::nvfbc_display(platf::mem_type_e::cuda, "0", {1920, 1080, fps, fps * 100, 20000, 1, 1, 1, 1, 0, 0, 0});
+    const double rate = disp ? frames_per_second(disp, std::chrono::seconds(3), cursor) : -1;
+    report << fps << " fps stream, " << what << (cursor ? ", pointer drawn: " : ", pointer hidden: ") << rate << " new frames/s" << std::endl;
+    return rate;
+  };
+
+  for (const bool cursor : {true, false}) {
+    const double still = measure("still screen", cursor, 120);
+    EXPECT_GE(still, 3.0);
+    EXPECT_LE(still, 8.0);
+  }
+
+  std::atomic<bool> done {false};
+  auto pointer = std::async(std::launch::async, [&]() {
+    move_pointer(*target, done);
+  });
+  EXPECT_GT(measure("moving pointer", true, 60), 50.0);
+  EXPECT_GT(measure("moving pointer", true, 120), 80.0);
+  done = true;
+  pointer.get();
+
+  auto gears = std::async(std::launch::async, [&]() {
+    // No frame cap: the source has to be faster than the stream for this to say anything about capture.
+    return glxgears_fps(*target, {{"DISPLAY", target->display}, {"XAUTHORITY", target->xauthority}, {"__GL_SYNC_TO_VBLANK", "0"}}, 16);
+  });
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  for (const bool cursor : {true, false}) {
+    // Every frame of the stream has to be a new one while a game runs.
+    EXPECT_GT(measure("glxgears", cursor, 60), 58.0);
+    EXPECT_GT(measure("glxgears", cursor, 120), 115.0);
+  }
+  report << "glxgears itself: " << gears.get() << " fps" << std::endl;
+}
 
 TEST(VirtualDisplayLive, HeadlessNvidiaServerCaptureCapAndResize) {
   const char *live = std::getenv("NOVA_VD_LIVE");

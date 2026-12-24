@@ -109,8 +109,17 @@ namespace wl {
      * @param supported_modifiers DMA-BUF format modifiers supported by the compositor.
      * @param output Wayland output to capture.
      * @param blend_cursor Whether the compositor should include the cursor in the frame.
+     * @param on_change Wait until the picture differs from the previous copy (needs screencopy version 2,
+     * ignored on older compositors).
      */
-    void listen(zwlr_screencopy_manager_v1 *screencopy_manager, zwp_linux_dmabuf_v1 *dmabuf_interface, const std::map<std::uint32_t, std::vector<std::uint64_t>> *supported_modifiers, wl_output *output, bool blend_cursor = false);
+    void listen(zwlr_screencopy_manager_v1 *screencopy_manager, zwp_linux_dmabuf_v1 *dmabuf_interface, const std::map<std::uint32_t, std::vector<std::uint64_t>> *supported_modifiers, wl_output *output, bool blend_cursor = false, bool on_change = false);
+    /**
+     * @brief Give up on a request that waits for the picture to change.
+     *
+     * @return True when the request was dropped and listen() may start another one. False when there is
+     * nothing to drop, or the compositor hasn't received the copy request yet.
+     */
+    bool abandon();
     /**
      * @brief Store the Wayland buffer created for a DMA-BUF parameter request.
      *
@@ -225,6 +234,8 @@ namespace wl {
     struct gbm_bo *current_bo {nullptr};
     struct wl_buffer *current_wl_buffer {nullptr};
     bool y_invert {false};
+    bool on_change {false};
+    zwlr_screencopy_frame_v1 *waiting_for_change {nullptr};  ///< Request to drop in abandon(), if any.
   };
 
   /**
