@@ -117,7 +117,7 @@ permissions allow, and devices without "launch apps" only see the running app.
 
 | Request | Reply |
 |---|---|
-| `GET /nova/v1/capabilities` | `{"nova": true, "version": "<version>", "features": ["apps", "art", "details", "display_mode", "bitrate", "sessions", "app_profiles"]}` |
+| `GET /nova/v1/capabilities` | `{"nova": true, "version": "<version>", "features": ["apps", "art", "details", "display_mode", "bitrate", "sessions", "app_profiles"], "addresses": [{"address": "192.168.1.5", "kind": "lan", "port": 47989}]}`. `kind` is `lan` or `tailscale`. |
 | `GET /nova/v1/apps` | `[{"id", "index", "appid", "name", "running", "source", "has": {"poster", "hero", "logo", "icon"}, "last_played", "playtime_s", "mode_default"}]` — `id` is stable across reorders and renames of imported games; `appid` is the GameStream id to pass to `/launch`; `mode_default` is `"virtual"`, `"mirror"` or `null`; `profile` is the app's performance profile (below) or `null` when it has none |
 | `GET /nova/v1/apps/<id>/art/<poster\|hero\|logo\|icon>` | The image, with `ETag` and `Cache-Control: private, max-age=86400` (`304` on `If-None-Match`) |
 | `GET /nova/v1/apps/<id>/details` | `{"id", "description", "genres", "developer", "publisher", "release_date", "screenshots", "metacritic", "steam_appid", "last_played", "playtime_s", "last_session": {"device", "resolution", "fps", "codec"}}` — store fields come from Steam's `appdetails` API (fetched once, cached 30 days, HTML stripped); `screenshots` are host-proxied paths |

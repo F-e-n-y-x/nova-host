@@ -130,6 +130,16 @@ namespace host_info {
   nlohmann::json pair_addresses_json(const std::vector<std::pair<std::string, std::string>> &interfaces);
 
   /**
+   * @brief The addresses of pair_addresses_json() for this PC, with the port devices connect to.
+   *
+   * Told to paired devices, so they find this PC away from home without anybody typing an address.
+   *
+   * @param http_port GameStream HTTP port.
+   * @return JSON array of `{address, kind: lan|tailscale, port}`.
+   */
+  nlohmann::json client_addresses_json(int http_port);
+
+  /**
    * @brief Build the `/api/displays` document.
    *
    * @param outputs Display outputs to describe.

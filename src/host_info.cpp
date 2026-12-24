@@ -801,6 +801,14 @@ namespace host_info {
     return info;
   }
 
+  nlohmann::json client_addresses_json(const int http_port) {
+    auto addresses = pair_addresses_json(interface_addresses());
+    for (auto &address : addresses) {
+      address["port"] = http_port;
+    }
+    return addresses;
+  }
+
   nlohmann::json pair_addresses_json(const std::vector<std::pair<std::string, std::string>> &interfaces) {
     const auto tailscale = boost::asio::ip::make_network_v4("100.64.0.0/10");
     const auto link_local = boost::asio::ip::make_network_v4("169.254.0.0/16");
