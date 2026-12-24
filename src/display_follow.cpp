@@ -199,6 +199,7 @@ namespace display_follow {
     auto request = request_in;
     {
       std::lock_guard lg {mutex_};
+      desktop_instead_ = false;
       if (lingering_) {
         // The device came back within the grace period (e.g. a live resolution change).
         BOOST_LOG(info) << "Display follow: "sv << request.client_name << " reconnected; keeping "sv
@@ -265,6 +266,7 @@ namespace display_follow {
         if (virtual_error_.empty()) {
           virtual_error_ = "The Virtual display didn't start. The log says more.";
         }
+        desktop_instead_ = true;
         return outcome_e::failed;
       }
       virtual_error_.clear();
@@ -489,6 +491,11 @@ namespace display_follow {
   std::string controller_t::virtual_error() const {
     std::lock_guard lg {mutex_};
     return virtual_error_;
+  }
+
+  std::string controller_t::desktop_instead_reason() const {
+    std::lock_guard lg {mutex_};
+    return desktop_instead_ ? virtual_error_ : std::string {};
   }
 
   bool controller_t::rotate(const int angle) {
@@ -891,6 +898,10 @@ namespace display_follow {
 
   std::string virtual_error() {
     return instance().virtual_error();
+  }
+
+  std::string desktop_instead_reason() {
+    return instance().desktop_instead_reason();
   }
 
   virtual_display::env_list_t app_env(int channels, bool host_audio, const std::string &base_ld_preload) {

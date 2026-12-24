@@ -74,6 +74,7 @@ namespace app_lifecycle {
       {"app", std::move(app)},
       {"since", state.running && state.since > 0 ? nlohmann::json(state.since) : nlohmann::json(nullptr)},
       {"display", state.running ? nlohmann::json(state.display) : nlohmann::json(nullptr)},
+      {"display_error", state.running && !state.display_error.empty() ? nlohmann::json(state.display_error) : nlohmann::json(nullptr)},
       {"connected_clients", state.connected_clients},
       {"idle_quit_hours", state.idle_quit_hours},
       {"idle_quit_at", state.running && state.idle_quit_at ? nlohmann::json(*state.idle_quit_at) : nlohmann::json(nullptr)},
@@ -193,6 +194,7 @@ namespace app_lifecycle {
     state.name = proc::proc.get_last_run_app_name();
     state.since = proc::proc.started_at();
     state.display = display_follow::virtual_target() ? "virtual" : "mirror";
+    state.display_error = display_follow::desktop_instead_reason();
     state.idle_quit_at = idle_quit_at();
     const auto &apps = proc::proc.get_apps();
     for (std::size_t i = 0; i < apps.size(); ++i) {

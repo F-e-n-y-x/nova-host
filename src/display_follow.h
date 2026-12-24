@@ -335,6 +335,13 @@ namespace display_follow {
      */
     std::string virtual_error() const;
 
+    /**
+     * @brief Why the stream asked for last shows the desktop although it wanted a Virtual display.
+     *
+     * @return The reason in words for the user, or empty when it got what it asked for.
+     */
+    std::string desktop_instead_reason() const;
+
   private:
     class linger_timer_t;
 
@@ -355,6 +362,7 @@ namespace display_follow {
     std::string active_cmd_;  ///< The script that made the current switch (restored with it when the caller has none).
     std::optional<virtual_display::target_t> virtual_;
     std::string virtual_error_;  ///< See virtual_error().
+    bool desktop_instead_ = false;  ///< The last request wanted a Virtual display and got the desktop.
     bool lingering_ = false;
     bool held_ = false;  ///< The virtual display is kept for its app after the last disconnect (no timer).
     std::uint64_t linger_generation_ = 0;
@@ -507,6 +515,13 @@ namespace display_follow {
    * @return See controller_t::virtual_error().
    */
   std::string virtual_error();
+
+  /**
+   * @brief Why the process-wide controller's current stream shows the desktop instead of a Virtual display.
+   *
+   * @return See controller_t::desktop_instead_reason().
+   */
+  std::string desktop_instead_reason();
 
   /**
    * @brief Environment for an app launched while a virtual display runs.
