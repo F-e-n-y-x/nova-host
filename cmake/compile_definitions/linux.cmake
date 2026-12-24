@@ -349,5 +349,8 @@ list(APPEND SUNSHINE_DEFINITIONS NOVA_PROTON_RUN="${CMAKE_INSTALL_FULL_LIBDIR}/n
 # Browser client sidecar (src/web_client.h, tools/nova-web-client).
 list(APPEND SUNSHINE_DEFINITIONS NOVA_WEB_CLIENT_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/nova-host/web-client")
 list(APPEND SUNSHINE_DEFINITIONS NOVA_VD_SESSION="${CMAKE_INSTALL_FULL_LIBDIR}/nova-host/nova-vd-session")
+# Input seat for the virtual display on Intel and AMD (src/platform/linux/nova_seat.c).
+add_library(nova-seat MODULE "${CMAKE_SOURCE_DIR}/src/platform/linux/nova_seat.c")
+list(APPEND SUNSHINE_DEFINITIONS NOVA_SEAT_LIB="${CMAKE_INSTALL_FULL_LIBDIR}/nova-host/libnova-seat.so")
 # Nova: installed location of the root helper used by one-click updates.
 list(APPEND SUNSHINE_DEFINITIONS NOVA_UPDATE_HELPER="${CMAKE_INSTALL_FULL_LIBDIR}/nova-host/helpers/nova-install-update")

@@ -156,6 +156,15 @@ namespace display_follow {
     virtual void stop() = 0;
 
     /**
+     * @brief Why the last start() failed.
+     *
+     * @return The reason in words for the user, or empty when unknown.
+     */
+    virtual std::string error() const {
+      return {};
+    }
+
+    /**
      * @brief Clean up a display left by a previous run.
      *
      * @return True if something was cleaned up.
@@ -319,6 +328,13 @@ namespace display_follow {
      */
     std::optional<virtual_display::target_t> virtual_target() const;
 
+    /**
+     * @brief Why the last Virtual display stream got the desktop instead.
+     *
+     * @return The reason in words for the user, or empty when the last one started.
+     */
+    std::string virtual_error() const;
+
   private:
     class linger_timer_t;
 
@@ -338,6 +354,7 @@ namespace display_follow {
     bool active_ = false;
     std::string active_cmd_;  ///< The script that made the current switch (restored with it when the caller has none).
     std::optional<virtual_display::target_t> virtual_;
+    std::string virtual_error_;  ///< See virtual_error().
     bool lingering_ = false;
     bool held_ = false;  ///< The virtual display is kept for its app after the last disconnect (no timer).
     std::uint64_t linger_generation_ = 0;
@@ -483,6 +500,13 @@ namespace display_follow {
    * @return The display, or std::nullopt when streams use the desktop.
    */
   std::optional<virtual_display::target_t> virtual_target();
+
+  /**
+   * @brief Why the process-wide controller's last Virtual display stream got the desktop instead.
+   *
+   * @return See controller_t::virtual_error().
+   */
+  std::string virtual_error();
 
   /**
    * @brief Environment for an app launched while a virtual display runs.

@@ -73,6 +73,7 @@ namespace host_info {
     bool udev_rules_installed = false;  ///< Whether Nova's udev rules are installed.
     bool check_audio_server = false;  ///< Whether the sound-server check applies on this platform.
     bool audio_server_reachable = false;  ///< Whether PulseAudio/PipeWire answered.
+    std::string virtual_display_problem;  ///< Why Virtual display streams get the desktop instead; empty when they work.
     bool app_running = false;  ///< Whether an app (and its prep commands) is active.
     std::vector<platf::capture_output_t> outputs;  ///< Display outputs.
     std::optional<bool> nvidia_drm_modeset;  ///< `nvidia-drm` modeset state; empty when not loaded.

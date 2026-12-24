@@ -3400,8 +3400,11 @@ value from apps.json `env` for that game only.
             the app on it; a crashed run's screen is cleaned up at the next start.
             One virtual display runs at a time: a second device that connects while it runs joins
             the same stream.
-            Requires the NVIDIA proprietary driver with NvFBC (`capture = nvfbc`), Xorg
-            (`/usr/lib/xorg/Xorg`) and xrandr; the input seat needs the packaged udev rule
+            On NVIDIA it requires the proprietary driver with NvFBC (`capture = nvfbc`), Xorg
+            (`/usr/lib/xorg/Xorg`) and xrandr. On Intel and AMD the screen comes from labwc, a small
+            compositor without a monitor, with an Xwayland server filling it; that requires the
+            `labwc`, `xwayland` and `wlr-randr` packages (AMD is untested). When the screen can't start,
+            the stream shows the desktop and the web UI's Overview says why. The input seat needs the packaged udev rule
             `61-nova-host-vd-seat.rules` (without it, input is disabled for the stream so it can't
             reach the desktop). Apps started through an already running Steam client open where
             Steam runs, not on the virtual display.

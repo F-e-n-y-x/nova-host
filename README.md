@@ -42,7 +42,8 @@ Android app.
   with your wallpaper, icons and a taskbar. Your own desktop, windows and cursor stay untouched; the
   stream gets its own mouse, keyboard and audio. It survives quick reconnects and resolution changes.
 - 📱 **Portrait streaming** and **desktop scaling** (100–200 %) on the virtual display.
-- 🟢 The virtual display needs an **NVIDIA** graphics card. On Intel and AMD, Nova streams the desktop itself.
+- 🟢 The virtual display works on **NVIDIA** and **Intel** graphics. **AMD** uses the same way as Intel but
+  hasn't been tried yet; [tell us](https://github.com/F-e-n-y-x/nova-host/issues) how it goes.
 
 **Streaming**
 - 🎮 **Native NVENC with loss recovery** — on a lost packet only the damaged frames are repaired

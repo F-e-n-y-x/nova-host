@@ -261,8 +261,13 @@ namespace display_follow {
       if (!virtual_) {
         // Leave the desktop alone: the stream falls back to capturing it as it is.
         BOOST_LOG(error) << "Display follow: couldn't start the virtual display; streaming the desktop unchanged"sv;
+        virtual_error_ = backend_->error();
+        if (virtual_error_.empty()) {
+          virtual_error_ = "The Virtual display didn't start. The log says more.";
+        }
         return outcome_e::failed;
       }
+      virtual_error_.clear();
       if (hooks_.up) {
         hooks_.up(*virtual_);
       }
@@ -481,6 +486,11 @@ namespace display_follow {
     return virtual_;
   }
 
+  std::string controller_t::virtual_error() const {
+    std::lock_guard lg {mutex_};
+    return virtual_error_;
+  }
+
   bool controller_t::rotate(const int angle) {
     if (!display_modeset::valid_rotation(angle)) {
       return false;
@@ -632,6 +642,10 @@ namespace display_follow {
           server_->stop();
           server_.reset();
         }
+      }
+
+      std::string error() const override {
+        return server_ ? server_->last_error() : std::string {};
       }
 
       bool recover() override {
@@ -873,6 +887,10 @@ namespace display_follow {
 
   std::optional<virtual_display::target_t> virtual_target() {
     return instance().virtual_target();
+  }
+
+  std::string virtual_error() {
+    return instance().virtual_error();
   }
 
   virtual_display::env_list_t app_env(int channels, bool host_audio, const std::string &base_ld_preload) {

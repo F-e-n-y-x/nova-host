@@ -10,12 +10,21 @@
 #include "src/logging.h"
 #include "src/platform/common.h"
 #include "src/video.h"
+#include "src/virtual_display.h"
 #include "vaapi.h"
 #include "wayland.h"
 
 using namespace std::literals;
 
 namespace wl {
+  /**
+   * @brief Connect to the virtual display's compositor while one runs, otherwise to the desktop's.
+   */
+  static int connect_to_captured_desktop(display_t &display) {
+    const auto target = virtual_display::capture_target();
+    return display.init(target && !target->wayland_socket.empty() ? target->wayland_socket.c_str() : nullptr);
+  }
+
   static int env_width;
   static int env_height;
 
@@ -71,7 +80,7 @@ namespace wl {
 
       mem_type = hwdevice_type;
 
-      if (display.init()) {
+      if (connect_to_captured_desktop(display)) {
         return -1;
       }
 
@@ -532,7 +541,7 @@ namespace platf {
     std::vector<std::string> display_names;
 
     wl::display_t display;
-    if (display.init()) {
+    if (wl::connect_to_captured_desktop(display)) {
       return {};
     }
 

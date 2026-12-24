@@ -6,6 +6,10 @@
  * as the desktop, with no outputs (NoScanout) and a screen at exactly the client's size. The app runs
  * there under a small window manager and NvFBC captures that screen, so the user's desktop on `:0`
  * keeps its resolution, windows, pointer and keyboard focus.
+ *
+ * Without the NVIDIA driver (Intel, AMD) the same X display comes from a headless Wayland compositor:
+ * labwc holds one output at the client's size, a borderless Xwayland server fills it, and capture reads
+ * that output through the compositor's own socket. Apps see an ordinary X display either way.
  */
 #pragma once
 
@@ -32,7 +36,9 @@ namespace virtual_display {
     int fps = 0;  ///< Frame rate the display was created for (the client's).
     int scale = 100;  ///< Display scale in percent (100, 125, 150, 175 or 200).
     std::string session_dir;  ///< Nova: state directory of the desktop session (nova-vd-session) on this display, empty without one.
-    long server_pid = 0;  ///< Pid of its X server, 0 when unknown.
+    long server_pid = 0;  ///< Pid of its X server (or of the compositor that owns it), 0 when unknown.
+    std::string wayland_socket;  ///< Compositor socket to capture from (full path), empty for an Xorg display.
+    std::string spare_display;  ///< Second X display the compositor reserves for itself; nothing runs there.
   };
 
   /**
@@ -159,6 +165,8 @@ namespace virtual_display {
     std::function<std::string()> cookie;  ///< 32 hex characters of fresh randomness.
     std::function<std::string()> gpu_bus_id;  ///< Xorg BusID of the NVIDIA GPU (e.g. "PCI:8:0:0"), or empty.
     std::function<std::string()> xorg_path;  ///< Path of the Xorg server binary, or empty.
+    std::function<std::string()> missing_compositor;  ///< Packages the compositor display still needs, or empty when complete.
+    std::function<std::string()> render_node;  ///< GPU the compositor draws with (e.g. "/dev/dri/renderD128"), or empty.
     std::function<void(int)> sleep_ms;  ///< Wait between stop checks.
   };
 
@@ -168,6 +176,14 @@ namespace virtual_display {
    * @return Operations for the running system.
    */
   ops_t default_ops();
+
+  /**
+   * @brief Why this PC can't start a virtual display, checked without starting one.
+   *
+   * @param ops Operations used to look at the PC.
+   * @return The reason in words for the user, or empty when nothing is missing.
+   */
+  std::string not_ready(const ops_t &ops);
 
   /**
    * @brief Convert a PCI slot name to an Xorg BusID.
@@ -195,6 +211,38 @@ namespace virtual_display {
    * @return Config file text.
    */
   std::string render_xorg_conf(const std::string &bus_id, int width, int height);
+
+  /**
+   * @brief Whether a path is short enough for a Unix socket (108 bytes with the terminator).
+   *
+   * @param path Socket path.
+   * @return True when it fits.
+   */
+  bool socket_path_fits(const std::filesystem::path &path);
+
+  /**
+   * @brief Quote a string as one word for /bin/sh.
+   *
+   * @param text Text to quote.
+   * @return The quoted word.
+   */
+  std::string shell_quote(std::string_view text);
+
+  /**
+   * @brief labwc settings for a compositor display: no key or mouse bindings of its own, no decorations,
+   *        and its only window (the X server) always fills the output, also after a resize.
+   *
+   * @return rc.xml text.
+   */
+  std::string render_compositor_rc();
+
+  /**
+   * @brief The output mode for wlr-randr, e.g. "2340x1080@120Hz" (60 Hz without a rate).
+   *
+   * @param mode Client size and rate.
+   * @return Mode text.
+   */
+  std::string output_mode(const mode_t &mode);
 
   /**
    * @brief First free display number from `first` to 99, or -1.
@@ -248,6 +296,13 @@ namespace virtual_display {
     int run_on_display(const std::vector<std::string> &argv);
 
     /**
+     * @brief Why the last start() failed, in words for the user.
+     *
+     * @return The reason, or empty.
+     */
+    const std::string &last_error() const;
+
+    /**
      * @brief Stop the window manager and the server (SIGTERM, SIGKILL after 2 s) and remove the state.
      */
     void stop();
@@ -285,6 +340,9 @@ namespace virtual_display {
 
   private:
     bool set_screen_size(const mode_t &mode);
+    std::optional<target_t> fail(std::string reason);
+    long spawn_xorg(const std::filesystem::path &dir, const mode_t &mode, const std::string &xorg, const std::string &bus_id);
+    long spawn_compositor(const std::filesystem::path &dir, const mode_t &mode, const std::string &render_node);
     void write_marker() const;
     void terminate(long pid, const std::string &expect);
 
@@ -295,6 +353,8 @@ namespace virtual_display {
     ops_t ops_;
     env_list_t wm_env_;
     std::optional<target_t> target_;
+    std::string last_error_;
+    std::string match_;  ///< Part of the server's command line that tells it from a recycled pid.
     int number_ = -1;
     long server_pid_ = -1;
     long wm_pid_ = -1;

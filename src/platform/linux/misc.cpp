@@ -70,6 +70,7 @@
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/virtual_display.h"
 #include "src/video.h"
 #include "vaapi.h"
 
@@ -1365,9 +1366,23 @@ namespace platf {
 #endif
 
   /**
+   * @brief Whether a virtual display runs that must be captured through its own compositor,
+   *        whatever capture method the desktop uses.
+   */
+  [[maybe_unused]] static bool virtual_display_compositor() {
+    const auto target = virtual_display::capture_target();
+    return target && !target->wayland_socket.empty();
+  }
+
+  /**
    * @brief List display names accepted by the selected capture backend.
    */
   std::vector<std::string> display_names(mem_type_e hwdevice_type) {
+#ifdef SUNSHINE_BUILD_WAYLAND
+    if (virtual_display_compositor()) {
+      return wl_display_names();
+    }
+#endif
 #ifdef SUNSHINE_BUILD_CUDA
     // display using NvFBC only supports mem_type_e::cuda
     if (sources[source::NVFBC] && hwdevice_type == mem_type_e::cuda) {
@@ -1423,6 +1438,13 @@ namespace platf {
   }
 
   std::shared_ptr<display_t> display(mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
+#ifdef SUNSHINE_BUILD_WAYLAND
+    if (virtual_display_compositor()) {
+      BOOST_LOG(info) << "Screencasting the virtual display with Wayland's protocol"sv;
+      return wl_display(hwdevice_type, display_name, config);
+    }
+#endif
+
     // Please ensure that KMS followed by CUDA remains at the top so that we can
     // drop DRM worker privileges once neither backend requires it.
 
@@ -1537,6 +1559,11 @@ namespace platf {
   }
 
   std::string capture_backend_name(mem_type_e hwdevice_type) {
+#ifdef SUNSHINE_BUILD_WAYLAND
+    if (virtual_display_compositor()) {
+      return "wlr";
+    }
+#endif
 #ifdef SUNSHINE_BUILD_DRM
     if (sources[source::KMS]) {
       return "kms";
