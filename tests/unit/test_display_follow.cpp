@@ -435,6 +435,17 @@ TEST_F(DisplayFollowVirtualTest, KeepsTheReasonOfAFailedStartUntilOneWorks) {
   EXPECT_EQ(controller.virtual_error(), "");
 }
 
+TEST_F(DisplayFollowVirtualTest, SaysWhyThisStreamShowsTheDesktop) {
+  auto controller = make_virtual();
+  backend->fail_start = true;
+  controller.on_stream_request("virtual", script, phone("virtual"), false, false, "headless_x");
+  EXPECT_EQ(controller.desktop_instead_reason(), "No labwc.");
+  // The next stream asks for Mirror: it gets what it wants, while Overview keeps the old problem.
+  controller.on_stream_request("virtual", script, phone("mirror"), false, false, "headless_x");
+  EXPECT_EQ(controller.desktop_instead_reason(), "");
+  EXPECT_EQ(controller.virtual_error(), "No labwc.");
+}
+
 TEST_F(DisplayFollowVirtualTest, VirtualAfterMirrorPutsTheDesktopBackFirst) {
   auto controller = make_virtual();
   controller.on_stream_request("virtual", script, phone("mirror"), false, false, "headless_x");

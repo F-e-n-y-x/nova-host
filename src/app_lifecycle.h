@@ -92,6 +92,7 @@ namespace app_lifecycle {
     std::string name;  ///< App name.
     std::int64_t since = 0;  ///< Unix time the app was started, 0 when unknown.
     std::string display;  ///< "virtual" or "mirror".
+    std::string display_error;  ///< Why it is "mirror" although a Virtual display was asked for, else empty.
     int connected_clients = 0;  ///< Stream sessions right now.
     int idle_quit_hours = 0;  ///< app_idle_quit_hours (0 = never).
     std::optional<std::int64_t> idle_quit_at;  ///< Unix time the app will be idle-quit, when a timeout is counting.
@@ -102,7 +103,7 @@ namespace app_lifecycle {
    * @brief Body of GET /nova/v1/running.
    *
    * @param state The running app.
-   * @return `{running, app: {id, index, appid, name} | null, since, display, connected_clients, idle_quit_hours, idle_quit_at, tracked}`.
+   * @return `{running, app: {id, index, appid, name} | null, since, display, display_error, connected_clients, idle_quit_hours, idle_quit_at, tracked}`.
    */
   nlohmann::json running_json(const running_t &state);
 

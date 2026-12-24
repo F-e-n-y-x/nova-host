@@ -104,6 +104,7 @@ TEST(AppLifecycle, RunningJsonForAKeptApp) {
     "app": {"id": "0123456789abcdef", "index": 3, "appid": "1093255277", "name": "Cyberpunk 2077"},
     "since": 1790000000,
     "display": "virtual",
+    "display_error": null,
     "connected_clients": 0,
     "idle_quit_hours": 4,
     "idle_quit_at": 1790014400,
@@ -129,7 +130,7 @@ TEST(AppLifecycle, RunningJsonWhenNothingRuns) {
   state.connected_clients = 0;
   const auto json = app_lifecycle::running_json(state);
   EXPECT_EQ(json, nlohmann::json::parse(R"({
-    "running": false, "app": null, "since": null, "display": null,
+    "running": false, "app": null, "since": null, "display": null, "display_error": null,
     "connected_clients": 0, "idle_quit_hours": 0, "idle_quit_at": null, "tracked": true
   })"));
 }
@@ -141,6 +142,7 @@ TEST(AppLifecycle, RunningJsonWithoutANovaId) {
   state.appid = "42";
   state.name = "Desktop";
   state.display = "mirror";
+  state.display_error = "Install labwc.";
   state.connected_clients = 1;
   const auto json = app_lifecycle::running_json(state);
   EXPECT_TRUE(json["app"]["id"].is_null());
@@ -148,6 +150,7 @@ TEST(AppLifecycle, RunningJsonWithoutANovaId) {
   EXPECT_EQ(json["app"]["appid"], "42");
   EXPECT_TRUE(json["since"].is_null());
   EXPECT_EQ(json["display"], "mirror");
+  EXPECT_EQ(json["display_error"], "Install labwc.");
   EXPECT_EQ(json["connected_clients"], 1);
 }
 
