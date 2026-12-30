@@ -29,6 +29,7 @@ namespace stream {
   std::optional<std::pair<std::uint16_t, std::string_view>> parse_control_packet(const ENetPacket &packet);
   bool test_receive_ping_endpoints(bool session_id_pings);
   std::optional<std::pair<std::uint32_t, std::uint32_t>> test_accepted_peer_timeout();
+  std::optional<std::chrono::milliseconds> test_control_turn(std::chrono::milliseconds timeout, std::optional<std::chrono::milliseconds> wake_after);
   std::optional<std::string_view> encrypted_control_body(std::string_view payload);
   std::optional<std::string_view> encrypted_input_body(std::string_view payload);
 }  // namespace stream
@@ -186,3 +187,15 @@ TEST(StreamInputRelease, HeldInputIsReleasedAfterShortClientSilenceNotAtThePingT
   // A ping timeout no longer than the threshold leaves it to the timeout.
   EXPECT_FALSE(stream::input_silence_exceeded(t0 + 1600ms, t0 + 1s, 1s));
 }
+
+#ifdef __linux__
+TEST(StreamControlTests, RumbleDoesNotWaitForTheNextTurn) {
+  using namespace std::chrono_literals;
+  const auto quiet = stream::test_control_turn(150ms, std::nullopt);
+  ASSERT_TRUE(quiet.has_value());
+  EXPECT_GE(*quiet, 145ms);
+  const auto woken = stream::test_control_turn(5s, 20ms);
+  ASSERT_TRUE(woken.has_value());
+  EXPECT_LT(*woken, 1s);
+}
+#endif

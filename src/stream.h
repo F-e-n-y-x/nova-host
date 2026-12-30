@@ -6,6 +6,7 @@
 
 // standard includes
 #include <chrono>
+#include <memory>
 #include <utility>
 
 // lib includes
@@ -17,6 +18,10 @@
 #include "crypto.h"
 #include "video.h"
 
+namespace rtsp_stream {
+  struct launch_session_t;
+}  // namespace rtsp_stream
+
 namespace stream {
   constexpr auto VIDEO_STREAM_PORT = 9;  ///< GameStream base-port offset used for the video UDP stream.
   constexpr auto CONTROL_PORT = 10;  ///< GameStream base-port offset used for the control channel.
@@ -24,6 +29,14 @@ namespace stream {
   constexpr auto MIC_STREAM_PORT = 12;  ///< Nova base-port offset for the remote microphone UDP stream (Foundation-compatible).
 
   struct session_t;
+
+  /**
+   * @brief Nova: let the control loop send queued messages now instead of at its next turn.
+   *
+   * Without it, rumble waits until the client sends something or the loop's pause of up to 150 ms ends.
+   * Safe from any thread, also while nothing streams.
+   */
+  void wake_control();
 
   constexpr std::chrono::milliseconds INPUT_RELEASE_SILENCE {1500};  ///< Nova: client silence after which its held input is released.
 

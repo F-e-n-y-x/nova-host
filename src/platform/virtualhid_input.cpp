@@ -22,6 +22,7 @@
 // local includes
 #include "src/config.h"
 #include "src/logging.h"
+#include "src/stream.h"
 #include "virtualhid_input.h"
 
 using namespace std::literals;
@@ -419,6 +420,7 @@ namespace platf::virtualhid {
     void raise_feedback_unlocked(const std::shared_ptr<gamepad_context_t> &gamepad, const gamepad_feedback_msg_t &message) {
       if (gamepad->feedback_queue) {
         gamepad->feedback_queue->raise(message);
+        stream::wake_control();
       }
     }
 
