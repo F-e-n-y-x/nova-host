@@ -6,6 +6,7 @@
 
 // standard includes
 #include <chrono>
+#include <memory>
 #include <utility>
 
 // lib includes
@@ -16,6 +17,10 @@
 #include "client_permissions.h"
 #include "crypto.h"
 #include "video.h"
+
+namespace rtsp_stream {
+  struct launch_session_t;
+}  // namespace rtsp_stream
 
 namespace stream {
   constexpr auto VIDEO_STREAM_PORT = 9;  ///< GameStream base-port offset used for the video UDP stream.
