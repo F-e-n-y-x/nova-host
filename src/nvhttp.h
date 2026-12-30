@@ -103,10 +103,17 @@ namespace nvhttp {
         SimpleWeb::HTTPS(io_context, ctx) {
     }
 
+    /**
+     * @brief Send the TLS goodbye without waiting for the other side.
+     * @details Connections are released on the server's only I/O thread. Waiting for a device that
+     * vanished would keep every other device from being answered.
+     */
     virtual ~SunshineHTTPS() {
-      // Gracefully shutdown the TLS connection
       SimpleWeb::error_code ec;
-      shutdown(ec);
+      lowest_layer().non_blocking(true, ec);
+      if (!ec) {
+        shutdown(ec);
+      }
     }
   };
 
