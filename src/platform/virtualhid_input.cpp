@@ -540,6 +540,8 @@ namespace platf::virtualhid {
     options.profile = lvh::profiles::keyboard();
     options.profile.name += name_suffix;
     options.stable_id = "sunshine-keyboard";
+    // The desktop repeats held keys itself. A second repeat here can press a key again just after its release.
+    options.auto_repeat_interval_ms = 0;
     auto created = runtime->create_keyboard(options);
     if (created) {
       keyboard = std::move(created.keyboard);
