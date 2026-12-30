@@ -140,7 +140,7 @@ describe('ClientList', () => {
     vi.stubGlobal('fetch', vi.fn())
     const w = track(mountNova(ClientList))
     expect(w.findAll('.nv-clients__name').map((n) => n.text())).toEqual(['Nebula', 'Moonlight', 'Artemis', 'VoidLink'])
-    expect(w.text()).toContain('Coming soon')
+    expect(w.findAll('a').map((a) => a.text())).toContain('Nebula GitHub')
     expect(w.findAll('a[target="_blank"]').every((a) => a.attributes('rel') === 'noopener')).toBe(true)
     expect(fetch).not.toHaveBeenCalled()
   })
