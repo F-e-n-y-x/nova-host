@@ -18,6 +18,7 @@
 #include "library/artwork.h"
 #include "library/library.h"
 #include "library/metadata.h"
+#include "library/steam.h"
 #include "library/title.h"
 #include "logging.h"
 #include "nova_client_api.h"
@@ -635,7 +636,7 @@ namespace nova_api {
         }
       }
       if (str(app, "nova-source") == "steam") {
-        return static_cast<std::uint32_t>(std::stoul(str(app, "nova-source-id")));
+        return library::steam::store_appid(str(app, "nova-source-id"));
       }
     } catch (...) {
     }
@@ -830,7 +831,7 @@ namespace nova_api {
     const auto name = str(app, "name");
     nlohmann::json out = {
       {"name", name},
-      {"override", {{"steam_appid", app.contains("nova-steam-appid") && str(app, "nova-source") != "steam" ? nlohmann::json(steam_appid_for(app)) : nlohmann::json(nullptr)}, {"igdb_id", igdb_id_for(app) ? nlohmann::json(igdb_id_for(app)) : nlohmann::json(nullptr)}}},
+      {"override", {{"steam_appid", app.contains("nova-steam-appid") && !(str(app, "nova-source") == "steam" && library::steam::store_appid(str(app, "nova-source-id"))) ? nlohmann::json(steam_appid_for(app)) : nlohmann::json(nullptr)}, {"igdb_id", igdb_id_for(app) ? nlohmann::json(igdb_id_for(app)) : nlohmann::json(nullptr)}}},
       {"match", nullptr},
       {"details", nullptr},
     };

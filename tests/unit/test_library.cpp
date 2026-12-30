@@ -306,6 +306,62 @@ TEST(LibrarySteam, ScansFixtureLibraryWithCachedArt) {
   }));
 }
 
+namespace {
+  /// One entry of Steam's binary shortcuts.vdf.
+  std::string shortcut(const std::string &key, std::uint32_t id, const std::string &name, bool hidden = false) {
+    using namespace std::string_literals;
+    const auto number = [](std::uint32_t n) {
+      std::string out;
+      for (int shift = 0; shift < 32; shift += 8) {
+        out += static_cast<char>(n >> shift & 0xFF);
+      }
+      return out;
+    };
+    return "\0"s + key + "\0"s + "\x02" "appid\0"s + number(id) + "\x01" "AppName\0"s + name + "\0"s + "\x01" "Exe\0\"/games/run.sh\"\0"s +
+           "\x02" "IsHidden\0"s + number(hidden) + "\0tags\0\x01" "0\0favorite\0\x08\x08"s;
+  }
+
+  std::string shortcuts_file(const std::string &entries) {
+    using namespace std::string_literals;
+    return "\0shortcuts\0"s + entries + "\x08\x08"s;
+  }
+}  // namespace
+
+TEST(LibrarySteam, ScansNonSteamGames) {
+  temp_dir_t tmp;
+  const auto root = tmp.path / ".local/share/Steam";
+  fs::create_directories(root / "steamapps");
+  const std::uint32_t hades = 3000287232u;  // Steam's ids for shortcuts have the top bit set.
+  write(root / "userdata/1/config/shortcuts.vdf", shortcuts_file(shortcut("0", hades, "Hades") + shortcut("1", 2147483650u, "Secret", true)));
+  write(root / "userdata/2/config/shortcuts.vdf", shortcuts_file(shortcut("0", hades, "Hades")));
+  write(root / "userdata/1/config/grid/3000287232p.png", "x");
+
+  const auto result = steam::scan(tmp.path);
+  ASSERT_EQ(result.games.size(), 1u) << "hidden games are left out, and two users with the same game give one";
+  const auto &game = result.games[0];
+  EXPECT_EQ(game.title, "Hades");
+  EXPECT_EQ(game.source, source_e::steam);
+  EXPECT_EQ(game.steam_appid, 0u) << "the id is not a store id";
+  EXPECT_EQ(game.source_id, "12886135540079919104");
+  EXPECT_EQ(game.launch_cmd, "steam steam://rungameid/12886135540079919104");
+  ASSERT_EQ(game.artwork.size(), 1u);
+  EXPECT_EQ(game.artwork[0].kind, art_kind_e::poster);
+  EXPECT_EQ(steam::store_appid(game.source_id), 0u);
+  EXPECT_EQ(steam::store_appid("271590"), 271590u);
+}
+
+TEST(LibrarySteam, DamagedShortcutsAreIgnored) {
+  const auto good = shortcuts_file(shortcut("0", 3000287232u, "Hades"));
+  ASSERT_EQ(steam::parse_shortcuts(good).size(), 1u);
+  EXPECT_TRUE(steam::parse_shortcuts("").empty());
+  EXPECT_TRUE(steam::parse_shortcuts("not a shortcuts file").empty());
+  EXPECT_TRUE(steam::parse_shortcuts(shortcuts_file(shortcut("0", 0, "No id") + shortcut("1", 3000287232u, ""))).empty());
+  for (std::size_t length = 0; length < good.size() - 1; ++length) {
+    EXPECT_TRUE(steam::parse_shortcuts(good.substr(0, length)).empty()) << "cut off after " << length << " bytes";
+  }
+  EXPECT_FALSE(steam::parse_binary_vdf(std::string(200000, '\0')).has_value()) << "endless nesting is refused";
+}
+
 TEST(LibrarySteam, NoSteamIsReported) {
   temp_dir_t tmp;
   const auto result = steam::scan(tmp.path);

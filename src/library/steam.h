@@ -52,6 +52,56 @@ namespace library::steam {
   std::optional<vdf_node_t> parse_vdf(std::string_view text);
 
   /**
+   * @brief Parse binary KeyValues, the format of Steam's shortcuts.vdf.
+   *
+   * @param data File contents.
+   * @return Root node with numbers as decimal text, or nullopt on malformed input.
+   */
+  std::optional<vdf_node_t> parse_binary_vdf(std::string_view data);
+
+  /**
+   * @brief A game the user added to Steam by hand ("Add a Non-Steam Game").
+   */
+  struct shortcut_t {
+    std::uint32_t id = 0;  ///< Steam's id for the shortcut; also names its artwork files.
+    std::string name;  ///< Name shown in Steam.
+    bool hidden = false;  ///< Hidden in the user's Steam library.
+  };
+
+  /**
+   * @brief Read the shortcuts in a shortcuts.vdf.
+   *
+   * @param data File contents.
+   * @return Shortcuts with a name and an id, in file order of their keys.
+   */
+  std::vector<shortcut_t> parse_shortcuts(std::string_view data);
+
+  /**
+   * @brief The 64-bit id that steam://rungameid/ needs to start a shortcut.
+   *
+   * @param id Shortcut id.
+   * @return Game id.
+   */
+  std::uint64_t shortcut_game_id(std::uint32_t id);
+
+  /**
+   * @brief Steam store id behind the source id of an app imported from Steam.
+   *
+   * @param source_id "nova-source-id" of the app.
+   * @return Store id, or 0 for non-Steam games and anything that isn't a number.
+   */
+  std::uint32_t store_appid(std::string_view source_id);
+
+  /**
+   * @brief Artwork the user or Steam stored for a shortcut.
+   *
+   * @param user_dir The user's folder in Steam's "userdata".
+   * @param id Shortcut id.
+   * @return References to images that exist.
+   */
+  std::vector<art_ref_t> shortcut_artwork(const std::filesystem::path &user_dir, std::uint32_t id);
+
+  /**
    * @brief An installed Steam app read from an appmanifest.
    */
   struct app_t {
@@ -95,7 +145,7 @@ namespace library::steam {
   std::vector<std::filesystem::path> find_roots(const std::filesystem::path &home);
 
   /**
-   * @brief Scan all Steam libraries for installed games.
+   * @brief Scan all Steam libraries for installed games, and the non-Steam games added to Steam.
    *
    * @param home Home directory.
    * @return Games (with launch command and artwork) and skipped entries.

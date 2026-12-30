@@ -2024,7 +2024,7 @@
       "source_lutris_title": "Import from Lutris",
       "source_lutris_desc": "Adds your Lutris games with their launch commands and artwork.",
       "source_steam_title": "Import from Steam",
-      "source_steam_desc": "Adds installed Steam games, launched through Steam.",
+      "source_steam_desc": "Adds installed Steam games and the non-Steam games you added to Steam, launched through Steam.",
       "source_steam_count": "{n} installed game found. | {n} installed games found.",
       "source_heroic_title": "Import from Heroic",
       "source_heroic_desc": "Adds installed Epic, GOG and Amazon games from Heroic.",

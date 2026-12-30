@@ -208,6 +208,9 @@ TEST(NovaClientApiTest, SteamAppIdComesFromMatchOrSteamSource) {
   EXPECT_EQ(nova_api::steam_appid_for({{"nova-steam-appid", "271590"}}), 271590u);
   EXPECT_EQ(nova_api::steam_appid_for({{"nova-source", "steam"}, {"nova-source-id", "552520"}}), 552520u);
   EXPECT_EQ(nova_api::steam_appid_for({{"nova-source", "lutris"}, {"nova-source-id", "7"}}), 0u);
+  // A non-Steam game has no store id until it is matched.
+  EXPECT_EQ(nova_api::steam_appid_for({{"nova-source", "steam"}, {"nova-source-id", "12886147617110130688"}}), 0u);
+  EXPECT_EQ(nova_api::steam_appid_for({{"nova-source", "steam"}, {"nova-source-id", "12886147617110130688"}, {"nova-steam-appid", 1145360}}), 1145360u);
   EXPECT_EQ(nova_api::steam_appid_for({{"nova-source", "steam"}, {"nova-source-id", "abc"}}), 0u);
 }
 
