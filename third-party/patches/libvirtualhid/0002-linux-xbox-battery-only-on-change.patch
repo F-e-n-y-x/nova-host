@@ -1,0 +1,45 @@
+From: Fenyx <ayushsoni2911@gmail.com>
+Subject: [PATCH] fix(linux): send the Xbox battery level only when it changes
+
+Every stick movement also sent the battery level. The kernel can answer
+an unchanged level with a new power supply event, which desktops act on,
+so the pad hitches. Based on LizardByte/libvirtualhid#262, adapted to
+the pinned version.
+
+Applied by Nova at configure time (cmake/compile_definitions/common.cmake).
+---
+diff --git a/src/platform/linux/uhid_backend.cpp b/src/platform/linux/uhid_backend.cpp
+--- a/src/platform/linux/uhid_backend.cpp
++++ b/src/platform/linux/uhid_backend.cpp
+@@ -3476,6 +3476,7 @@
+         {
+           std::lock_guard lock {state_mutex_};
+           last_state_ = {};
++          last_battery_report_.clear();
+         }
+ 
+         {
+@@ -3520,7 +3521,14 @@
+                                         report;
+         auto status = write_input_report(transport_report);
+         if (status.ok() && supports_battery_ && state.battery && is_xbox_uhid_profile(profile_.gamepad_kind)) {
+-          status = write_input_report(make_xbox_bluetooth_battery_report(*state.battery));
++          // Repeating an unchanged level can make the kernel announce the battery again and again.
++          auto battery_report = make_xbox_bluetooth_battery_report(*state.battery);
++          if (battery_report != last_battery_report_) {
++            status = write_input_report(battery_report);
++            if (status.ok()) {
++              last_battery_report_ = std::move(battery_report);
++            }
++          }
+         }
+         if (status.ok()) {
+           last_state_ = state;
+@@ -3858,6 +3866,7 @@
+       std::array<std::uint8_t, 6> playstation_mac_address_ {};
+       GamepadState last_state_;
+       bool supports_battery_ = false;
++      std::vector<std::uint8_t> last_battery_report_;
+       std::atomic_bool open_ = true;
+       std::atomic_bool running_ = false;
+       std::jthread reader_;

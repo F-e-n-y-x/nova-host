@@ -145,6 +145,9 @@ namespace cbs {
     }
 
     auto sps_p = ((CodedBitstreamH264Context *) ctx->priv_data)->active_sps;
+    if (!sps_p) {
+      return {};
+    }
 
     // This is a very large struct that cannot safely be stored on the stack
     auto sps = std::make_unique<H264RawSPS>(*sps_p);
@@ -205,6 +208,9 @@ namespace cbs {
 
     auto vps_p = ((CodedBitstreamH265Context *) ctx->priv_data)->active_vps;
     auto sps_p = ((CodedBitstreamH265Context *) ctx->priv_data)->active_sps;
+    if (!vps_p || !sps_p) {
+      return {};
+    }
 
     // These are very large structs that cannot safely be stored on the stack
     auto sps = std::make_unique<H265RawSPS>(*sps_p);
@@ -264,7 +270,7 @@ namespace cbs {
    *
    * @param packet Encoded packet to parse with FFmpeg's coded bitstream reader.
    * @param codec_id FFmpeg codec identifier; expected to be AV_CODEC_ID_H264 or AV_CODEC_ID_H265.
-   * @return `true` when the packet's active SPS advertises VUI parameters.
+   * @return `true` when the packet's active SPS advertises VUI parameters, `false` when it has none.
    */
   bool validate_sps(const AVPacket *packet, int codec_id) {
     cbs::ctx_t ctx;
@@ -283,15 +289,12 @@ namespace cbs {
     }
 
     if (codec_id == AV_CODEC_ID_H264) {
-      auto h264 = (CodedBitstreamH264Context *) ctx->priv_data;
-
-      if (!h264->active_sps->vui_parameters_present_flag) {
-        return false;
-      }
-
-      return true;
+      const auto *sps = ((CodedBitstreamH264Context *) ctx->priv_data)->active_sps;
+      return sps && sps->vui_parameters_present_flag;
     }
 
-    return ((CodedBitstreamH265Context *) ctx->priv_data)->active_sps->vui_parameters_present_flag;
+    // A valid packet can hold only units that activate no SPS.
+    const auto *sps = ((CodedBitstreamH265Context *) ctx->priv_data)->active_sps;
+    return sps && sps->vui_parameters_present_flag;
   }
 }  // namespace cbs

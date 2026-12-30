@@ -696,6 +696,23 @@ namespace proc {
     return !_detached;
   }
 
+  bool wait_for_undo_command(boost::process::v1::child &child, const std::string &command, std::chrono::milliseconds timeout, std::error_code &ec) {
+    // With Steam already closed, its "close Big Picture" link starts Steam again and stays with it.
+    if (command.find("steam://") == std::string::npos) {
+      child.wait(ec);
+      return !ec;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (child.running(ec)) {
+      if (std::chrono::steady_clock::now() >= deadline) {
+        return false;
+      }
+      std::this_thread::sleep_for(50ms);
+    }
+    return !ec;
+  }
+
   void proc_t::terminate() {
     // /cancel, the web UI, the idle watcher and the app exiting by itself can all end it at once.
     std::lock_guard lock {_mutex};
@@ -744,13 +761,20 @@ namespace proc {
       auto child = platf::run_command(cmd.elevated, true, command, working_dir, _env, _pipe.get(), ec, nullptr);
 
       if (ec) {
-        BOOST_LOG(warning) << "System: "sv << ec.message();
+        BOOST_LOG(warning) << "Couldn't run undo command ["sv << command << "]: "sv << ec.message();
+        ec.clear();
+        continue;
       }
 
-      child.wait();
-      auto ret = child.exit_code();
-
-      if (ret != 0) {
+      if (!wait_for_undo_command(child, command, _app.exit_timeout, ec)) {
+        if (ec) {
+          BOOST_LOG(warning) << "Waiting for undo command ["sv << command << "] failed: "sv << ec.message();
+          ec.clear();
+        } else {
+          BOOST_LOG(warning) << "Steam is still busy with ["sv << command << "]. Leaving it running and finishing the clean-up."sv;
+          reap_in_background(std::move(child));
+        }
+      } else if (const auto ret = child.exit_code(); ret != 0) {
         BOOST_LOG(warning) << "Return code ["sv << ret << ']';
       }
     }
