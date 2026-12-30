@@ -6,12 +6,11 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ExternalLink } from '@lucide/vue'
 import NvCard from '../../components/NvCard.vue'
-import NvBadge from '../../components/NvBadge.vue'
 
 const { t } = useI18n()
 
 const CLIENTS = [
-  { id: 'nebula', name: 'Nebula', url: '', soon: true },
+  { id: 'nebula', name: 'Nebula', url: 'https://github.com/F-e-n-y-x/nebula/releases', kind: 'github' },
   { id: 'moonlight', name: 'Moonlight', url: 'https://moonlight-stream.org', kind: 'website' },
   { id: 'artemis', name: 'Artemis', url: 'https://github.com/ClassicOldSong/moonlight-android', kind: 'github' },
   { id: 'voidlink', name: 'VoidLink', url: 'https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm', kind: 'github' },
@@ -32,7 +31,6 @@ const clients = computed(() => CLIENTS.map((c) => ({
       <li v-for="client in clients" :key="client.id" class="nv-clients__item">
         <div class="nv-clients__head">
           <p class="nv-clients__name">{{ client.name }}</p>
-          <NvBadge v-if="client.soon" variant="accent">{{ t('nova.help.coming_soon') }}</NvBadge>
         </div>
         <p class="nv-clients__platforms">{{ client.platforms }}</p>
         <p class="nv-secondary nv-clients__desc">{{ client.description }}</p>

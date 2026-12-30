@@ -1082,7 +1082,6 @@
       "credit": "Nova is based on {sunshine} and {zenith}. Thanks to everyone who built them.",
       "clients_title": "Streaming apps",
       "clients_intro": "Nova works with any Moonlight-compatible app. These are good places to start.",
-      "coming_soon": "Coming soon",
       "client_nebula": "Nova’s own Android app, built to use Nova’s extra features.",
       "client_moonlight": "The official open-source client, available on almost every platform.",
       "client_artemis": "A Moonlight fork for Android with extra display and input options.",
