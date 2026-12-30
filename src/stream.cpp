@@ -13,6 +13,12 @@
 #include <queue>
 #include <utility>
 
+#ifdef __linux__
+  // platform includes
+  #include <poll.h>
+  #include <sys/eventfd.h>
+#endif
+
 // lib includes
 #include <boost/endian/arithmetic.hpp>
 #include <boost/endian/conversion.hpp>
@@ -898,9 +904,47 @@ namespace stream {
     }
   }
 
+#ifdef __linux__
+  /**
+   * @brief Event that ends the control loop's pause early.
+   *
+   * @return File descriptor, or -1 when the system has none left; the loop then keeps its normal pace.
+   */
+  static int control_wake_fd() {
+    static const int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    return fd;
+  }
+
+  void wake_control() {
+    static_cast<void>(eventfd_write(control_wake_fd(), 1));
+  }
+
+  /**
+   * @brief Wait for a control packet or wake_control(), like enet_host_service() with a timeout.
+   */
+  static int service_control(ENetHost *host, ENetEvent &event, std::chrono::milliseconds timeout) {
+    if (const auto res = enet_host_service(host, &event, 0); res != 0 || timeout <= 0ms) {
+      return res;
+    }
+    std::array<pollfd, 2> fds {{{host->socket, POLLIN, 0}, {control_wake_fd(), POLLIN, 0}}};
+    if (poll(fds.data(), fds.size(), static_cast<int>(timeout.count())) > 0 && fds[1].revents) {
+      eventfd_t count;
+      static_cast<void>(eventfd_read(fds[1].fd, &count));
+    }
+    return enet_host_service(host, &event, 0);
+  }
+#else
+  void wake_control() {
+  }
+
+  static int service_control(ENetHost *host, ENetEvent &event, std::chrono::milliseconds timeout) {
+    return enet_host_service(host, &event, (enet_uint32) timeout.count());
+  }
+#endif
+
   void control_server_t::iterate(std::chrono::milliseconds timeout) {
     ENetEvent event;
-    auto res = enet_host_service(_host.get(), &event, (enet_uint32) timeout.count());
+    auto res = service_control(_host.get(), event, timeout);
 
     if (res > 0) {
       auto session = get_session(event.peer, event.data);
@@ -2108,6 +2152,35 @@ namespace stream {
     auto lg = server._peer_to_session.lock();
     server._peer_to_session->clear();
     return timeout;
+  }
+
+  /**
+   * @brief Measure one turn of an idle control loop.
+   *
+   * @param timeout Pause of the loop.
+   * @param wake_after Time after which wake_control() is called, or no value to let the pause run out.
+   * @return Length of the turn, or no value when the control socket couldn't be opened.
+   */
+  std::optional<std::chrono::milliseconds> test_control_turn(std::chrono::milliseconds timeout, std::optional<std::chrono::milliseconds> wake_after) {
+    control_server_t server;
+    if (server.bind(net::af_e::IPV4, 0)) {
+      return std::nullopt;
+    }
+    server.iterate(0ms);
+#ifdef __linux__
+    eventfd_t count;
+    static_cast<void>(eventfd_read(control_wake_fd(), &count));
+#endif
+    std::jthread waker;
+    if (wake_after) {
+      waker = std::jthread {[after = *wake_after]() {
+        std::this_thread::sleep_for(after);
+        wake_control();
+      }};
+    }
+    const auto start = std::chrono::steady_clock::now();
+    server.iterate(timeout);
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
   }
 #endif
 

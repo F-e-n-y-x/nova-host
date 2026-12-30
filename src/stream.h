@@ -25,6 +25,14 @@ namespace stream {
 
   struct session_t;
 
+  /**
+   * @brief Nova: let the control loop send queued messages now instead of at its next turn.
+   *
+   * Without it, rumble waits until the client sends something or the loop's pause of up to 150 ms ends.
+   * Safe from any thread, also while nothing streams.
+   */
+  void wake_control();
+
   constexpr std::chrono::milliseconds INPUT_RELEASE_SILENCE {1500};  ///< Nova: client silence after which its held input is released.
 
   /**
