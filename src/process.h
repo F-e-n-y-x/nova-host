@@ -409,6 +409,16 @@ namespace proc {
   void terminate_process_group(boost::process::v1::child &proc, boost::process::v1::group &group, std::chrono::seconds exit_timeout);
 
   /**
+   * @brief Wait for an undo command; one that hands a link to Steam only for a limited time.
+   * @param child The running undo command.
+   * @param command Its command line.
+   * @param timeout Longest wait for a Steam link.
+   * @param ec Error of the wait, clear on success and when the time is up.
+   * @return `true` when the command ended and its exit code can be read.
+   */
+  bool wait_for_undo_command(boost::process::v1::child &child, const std::string &command, std::chrono::milliseconds timeout, std::error_code &ec);
+
+  /**
    * @brief Ask the user's running Steam client to close.
    *
    * @param steam_cmd The Steam command (vd_app_launch::steam_prefix()).

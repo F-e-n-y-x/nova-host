@@ -92,6 +92,31 @@ TEST(ProcessTest, PrepareCommand) {
 #endif
 }
 
+#ifdef __linux__
+TEST(ProcessTest, ASteamLinkThatStaysOpenDoesNotHoldUpTheCleanUp) {
+  std::error_code ec;
+  boost::process::v1::child child("/bin/sleep", "30", ec);
+  ASSERT_FALSE(ec) << ec.message();
+  EXPECT_FALSE(proc::wait_for_undo_command(child, "setsid steam steam://close/bigpicture", std::chrono::milliseconds {100}, ec));
+  EXPECT_FALSE(ec) << ec.message();
+  EXPECT_TRUE(child.running());
+  child.terminate(ec);
+}
+
+TEST(ProcessTest, UndoCommandsKeepTheirExitCode) {
+  for (const std::string command : {"setsid steam steam://close/bigpicture", "nova-display restore"}) {
+    std::error_code ec;
+    boost::process::v1::child child("/bin/sh", "-c", "sleep 0.2; exit 7", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    // Other commands are waited for however long they take.
+    const auto timeout = command.starts_with("setsid") ? std::chrono::milliseconds {5000} : std::chrono::milliseconds {0};
+    EXPECT_TRUE(proc::wait_for_undo_command(child, command, timeout, ec));
+    EXPECT_FALSE(ec) << ec.message();
+    EXPECT_EQ(child.exit_code(), 7) << command;
+  }
+}
+#endif
+
 class ProcessPNGTest: public BaseTest {
 protected:
   void SetUp() override {
