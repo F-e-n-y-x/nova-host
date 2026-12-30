@@ -362,6 +362,13 @@ TEST(LibrarySteam, DamagedShortcutsAreIgnored) {
   EXPECT_FALSE(steam::parse_binary_vdf(std::string(200000, '\0')).has_value()) << "endless nesting is refused";
 }
 
+TEST(LibrarySteam, ShortcutNamesAreValidText) {
+  const auto found = steam::parse_shortcuts(shortcuts_file(shortcut("0", 3000287232u, "Pok\xE9mon") + shortcut("1", 3000287233u, "Pok\xC3\xA9mon \"2\"")));
+  ASSERT_EQ(found.size(), 2u);
+  EXPECT_EQ(found[0].name, "Pok\xEF\xBF\xBDmon") << "an old encoding must not break the whole list";
+  EXPECT_EQ(found[1].name, "Pok\xC3\xA9mon \"2\"");
+}
+
 TEST(LibrarySteam, NoSteamIsReported) {
   temp_dir_t tmp;
   const auto result = steam::scan(tmp.path);

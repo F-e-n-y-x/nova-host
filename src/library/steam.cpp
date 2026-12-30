@@ -15,6 +15,9 @@
 #include <system_error>
 #include <utility>
 
+// lib includes
+#include <nlohmann/json.hpp>
+
 // local includes
 #include "steam.h"
 
@@ -326,6 +329,18 @@ namespace library::steam {
     return root;
   }
 
+  namespace {
+    /**
+     * @brief Replace bytes that aren't valid UTF-8, which would make every JSON reply with the text fail.
+     *
+     * @param text Text from a file another program wrote.
+     * @return The text, with U+FFFD for each invalid part.
+     */
+    std::string valid_utf8(const std::string &text) {
+      return nlohmann::json::parse(nlohmann::json(text).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)).get<std::string>();
+    }
+  }  // namespace
+
   std::vector<shortcut_t> parse_shortcuts(std::string_view data) {
     std::vector<shortcut_t> out;
     const auto root = parse_binary_vdf(data);
@@ -334,7 +349,7 @@ namespace library::steam {
       return out;
     }
     for (const auto &[key, entry] : list->children) {
-      shortcut_t shortcut {to_appid(entry.get("appid")), entry.get("AppName"), entry.get("IsHidden") == "1"};
+      shortcut_t shortcut {to_appid(entry.get("appid")), valid_utf8(entry.get("AppName")), entry.get("IsHidden") == "1"};
       if (shortcut.id != 0 && !shortcut.name.empty()) {
         out.push_back(std::move(shortcut));
       }
