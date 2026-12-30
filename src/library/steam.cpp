@@ -4,13 +4,16 @@
  */
 // standard includes
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <fstream>
+#include <map>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 // local includes
 #include "steam.h"
@@ -182,6 +185,85 @@ namespace library::steam {
     }
 
     /**
+     * @brief Read a zero-terminated string from binary KeyValues.
+     *
+     * @param data Remaining input; advanced past the string.
+     * @param out Receives the string.
+     * @return False when the terminator is missing.
+     */
+    bool take_string(std::string_view &data, std::string &out) {
+      const auto end = data.find('\0');
+      if (end == std::string_view::npos) {
+        return false;
+      }
+      out = data.substr(0, end);
+      data.remove_prefix(end + 1);
+      return true;
+    }
+
+    /**
+     * @brief Parse the members of a binary section until its end mark.
+     *
+     * @param data Remaining input; advanced past the section.
+     * @param node Section to fill.
+     * @param top_level True for the implicit root, which may also end at end of input.
+     * @param depth Nesting depth, to reject absurd input.
+     * @return True on success.
+     */
+    bool parse_binary_members(std::string_view &data, vdf_node_t &node, bool top_level, int depth) {
+      if (depth > 64) {
+        return false;
+      }
+      std::string key;
+      while (!data.empty()) {
+        const auto type = static_cast<unsigned char>(data.front());
+        data.remove_prefix(1);
+        if (type == 0x08 || type == 0x0B) {
+          return true;
+        }
+        if (!take_string(data, key)) {
+          return false;
+        }
+        auto &child = node.children[lower(key)];
+        std::size_t size = 0;
+        switch (type) {
+          case 0x00:  // section
+            if (!parse_binary_members(data, child, false, depth + 1)) {
+              return false;
+            }
+            continue;
+          case 0x01:  // text
+            if (!take_string(data, child.value)) {
+              return false;
+            }
+            continue;
+          case 0x02:  // 32-bit number
+          case 0x03:  // float
+          case 0x04:  // pointer
+          case 0x06:  // colour
+            size = 4;
+            break;
+          case 0x07:  // 64-bit numbers
+          case 0x0A:
+            size = 8;
+            break;
+          default:
+            return false;
+        }
+        if (data.size() < size) {
+          return false;
+        }
+        std::uint64_t number = 0;
+        for (std::size_t i = size; i-- > 0;) {
+          number = number << 8 | static_cast<unsigned char>(data[i]);
+        }
+        child.value = std::to_string(number);
+        data.remove_prefix(size);
+      }
+      return top_level;
+    }
+
+    /**
      * @brief Read a whole file.
      *
      * @param path File path.
@@ -234,6 +316,54 @@ namespace library::steam {
       return std::nullopt;
     }
     return root;
+  }
+
+  std::optional<vdf_node_t> parse_binary_vdf(std::string_view data) {
+    vdf_node_t root;
+    if (!parse_binary_members(data, root, true, 0)) {
+      return std::nullopt;
+    }
+    return root;
+  }
+
+  std::vector<shortcut_t> parse_shortcuts(std::string_view data) {
+    std::vector<shortcut_t> out;
+    const auto root = parse_binary_vdf(data);
+    const auto *list = root ? root->find("shortcuts") : nullptr;
+    if (!list) {
+      return out;
+    }
+    for (const auto &[key, entry] : list->children) {
+      shortcut_t shortcut {to_appid(entry.get("appid")), entry.get("AppName"), entry.get("IsHidden") == "1"};
+      if (shortcut.id != 0 && !shortcut.name.empty()) {
+        out.push_back(std::move(shortcut));
+      }
+    }
+    return out;
+  }
+
+  std::uint64_t shortcut_game_id(std::uint32_t id) {
+    return static_cast<std::uint64_t>(id) << 32 | 0x02000000U;
+  }
+
+  std::uint32_t store_appid(std::string_view source_id) {
+    return to_appid(source_id);  // a shortcut's 64-bit id doesn't fit and gives 0
+  }
+
+  std::vector<art_ref_t> shortcut_artwork(const fs::path &user_dir, std::uint32_t id) {
+    std::vector<art_ref_t> out;
+    const auto base = std::to_string(id);
+    constexpr std::array<std::pair<art_kind_e, const char *>, 4> files {{{art_kind_e::poster, "p"}, {art_kind_e::hero, "_hero"}, {art_kind_e::logo, "_logo"}, {art_kind_e::icon, "_icon"}}};
+    for (const auto &[kind, suffix] : files) {
+      for (const char *extension : {".png", ".jpg"}) {
+        std::error_code ec;
+        const auto path = user_dir / "config" / "grid" / (base + suffix + extension);
+        if (fs::is_regular_file(path, ec)) {
+          out.push_back({kind, {}, path, "Steam (local)"});
+        }
+      }
+    }
+    return out;
   }
 
   std::optional<app_t> parse_app_manifest(std::string_view text, const fs::path &library_path) {
@@ -354,6 +484,7 @@ namespace library::steam {
       return result;
     }
     std::set<std::uint32_t> seen;
+    std::map<std::uint32_t, std::size_t> seen_shortcuts;  // id and place in the result
     for (const auto &root : roots) {
       std::vector<fs::path> libraries = parse_library_folders(read_file(root / "steamapps" / "libraryfolders.vdf"));
       if (std::ranges::find(libraries, root) == libraries.end()) {
@@ -390,6 +521,28 @@ namespace library::steam {
           game.artwork = cached_artwork(root, app->appid);
           auto cdn = cdn_artwork(app->appid);
           game.artwork.insert(game.artwork.end(), cdn.begin(), cdn.end());
+          result.games.push_back(std::move(game));
+        }
+      }
+      std::error_code ec;
+      for (fs::directory_iterator user(root / "userdata", ec); !ec && user != fs::directory_iterator(); user.increment(ec)) {
+        for (const auto &shortcut : parse_shortcuts(read_file(user->path() / "config" / "shortcuts.vdf"))) {
+          if (shortcut.hidden) {
+            continue;
+          }
+          auto artwork = shortcut_artwork(user->path(), shortcut.id);
+          if (const auto [known, added] = seen_shortcuts.try_emplace(shortcut.id, result.games.size()); !added) {
+            // Another Steam user of this PC has the game too; their artwork may be the only one.
+            auto &all = result.games[known->second].artwork;
+            all.insert(all.end(), artwork.begin(), artwork.end());
+            continue;
+          }
+          detected_game_t game;
+          game.title = shortcut.name;
+          game.source = source_e::steam;
+          game.source_id = std::to_string(shortcut_game_id(shortcut.id));
+          game.launch_cmd = steam_cmd + " steam://rungameid/" + game.source_id;
+          game.artwork = std::move(artwork);
           result.games.push_back(std::move(game));
         }
       }

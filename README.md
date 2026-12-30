@@ -67,7 +67,7 @@ Android app.
   Built on [moonlight-web-stream](https://github.com/MrCreativ3001/moonlight-web-stream).
 
 **Library**
-- 📚 **Game library** — add games from a folder, Lutris or Steam. Artwork, logos and details are
+- 📚 **Game library** — add games from a folder, Lutris or Steam, including non-Steam games you added to Steam. Artwork, logos and details are
   fetched automatically (Steam, SteamGridDB, IGDB), with custom artwork by upload, URL or search.
 - 🎚️ **Per-game settings** — frame-rate limit, FSR, sharpening, MangoHud, a bitrate limit and power
   mode per game, set in the web UI or from Nebula.

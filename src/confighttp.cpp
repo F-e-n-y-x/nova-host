@@ -60,6 +60,7 @@
 #include "library/library.h"
 #include "library/match.h"
 #include "library/metadata.h"
+#include "library/steam.h"
 #include "library/steam_catalog.h"
 #include "library/title.h"
 #include "library/url_fetch.h"
@@ -4147,7 +4148,8 @@ namespace confighttp {
     const auto updated = library::update_app(config::stream.file_apps, index, [&](nlohmann::json &app) {
       if (reset) {
         app.erase("nova-igdb-id");
-        if (app.value("nova-source", std::string {}) != "steam") {
+        // A game from the Steam store keeps its own id; a match for any other game is forgotten.
+        if (app.value("nova-source", std::string {}) != "steam" || library::steam::store_appid(app.value("nova-source-id", std::string {})) == 0) {
           app.erase("nova-steam-appid");
         }
       }
